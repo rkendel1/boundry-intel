@@ -17,7 +17,7 @@ Deploying is only the means to reading the store.
 
 ## Who can run it
 
-You need root over SSH on the Hetzner host (`intel.trythissoftware.com`, 95.217.199.123). The cloud session that wrote
+You need root over SSH on the Hetzner host (`<host>`; its address is not kept here). The cloud session that wrote
 this had no SSH access (port 22 refused, no key), so it could not run this. Steps 0 and 3 need a human decision.
 
 ## 0. Review and merge (human)
@@ -48,7 +48,7 @@ Expect the container to be up, `/ready` to answer `"status":"ready"`, and port 2
 From a checkout of merged `main`, upload the source (the running container does not use this directory):
 
 ```bash
-tar czf - package.json package-lock.json Dockerfile .dockerignore src schema scripts | ssh root@intel.trythissoftware.com 'rm -rf /opt/boundry-intel/src-build && mkdir -p /opt/boundry-intel/src-build && tar xzf - -C /opt/boundry-intel/src-build'
+tar czf - package.json package-lock.json Dockerfile .dockerignore src schema scripts | ssh root@<host> 'rm -rf /opt/boundry-intel/src-build && mkdir -p /opt/boundry-intel/src-build && tar xzf - -C /opt/boundry-intel/src-build'
 ```
 
 On the host:
