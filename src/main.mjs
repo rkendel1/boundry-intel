@@ -14,6 +14,7 @@
  * reporting itself ready without needing to be restarted.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 import { createFeltDB } from '@feltdb/core';
 
@@ -26,6 +27,14 @@ import { IngestionMonitor, IntelInspector } from './inspection.mjs';
 import { createIntelApplication } from './capabilities.mjs';
 import { assertPersistentMount, describeConfig, resolveRuntimeConfig, ConfigurationError } from './config.mjs';
 import { startIntelServer } from './server.mjs';
+import { KnowledgeReader, KnowledgeStore, repositoryIdOf } from './knowledge/index.mjs';
+
+/** repositoryId → git checkout, from the optional knowledge sources file (config/knowledge-sources.example.json). */
+export function knowledgeSourceDirs(file) {
+  if (!file) return new Map();
+  const { repositories = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  return new Map(repositories.map((r) => [repositoryIdOf(r), resolve(dirname(file), r.dir)]));
+}
 
 /**
  * Whether the configured store can be used right now.
@@ -103,8 +112,11 @@ export async function main() {
     readiness,
     service: { name: 'boundry-intel', version, startedAt, storage: describeConfig(config).storage },
   });
+  const sourceDirs = knowledgeSourceDirs(config.knowledgeSources);
+  const knowledge = new KnowledgeReader(new KnowledgeStore(db), { sourceDir: (id) => sourceDirs.get(id) ?? null });
   const application = createIntelApplication(inspector, {
     version,
+    knowledge,
     onRead: (read) => log({ event: 'intel.read', ...read, at: new Date().toISOString() }),
   });
 

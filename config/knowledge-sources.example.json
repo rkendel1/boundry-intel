@@ -1,0 +1,7 @@
+{
+  "schema": "boundry.knowledge-sources/1",
+  "description": "Git checkouts Boundry knowledge ingests (knowledge sync) and reads excerpts from (BOUNDRY_INTEL_KNOWLEDGE_SOURCES). dir is relative to this file. Git remains the authority for content; this file only says where a local mirror is.",
+  "repositories": [
+    { "host": "github.com", "owner": "rkendel1", "name": "feltkit", "dir": "../../feltkit", "ref": "main" }
+  ]
+}

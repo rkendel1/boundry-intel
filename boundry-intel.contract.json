@@ -149,6 +149,225 @@
       ]
     },
     {
+      "name": "knowledge_files",
+      "fields": [
+        {
+          "name": "blob",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "fileKey",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "snapshotId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "name": "knowledge_snapshots",
+      "fields": [
+        {
+          "name": "commit",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "committedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "extractorVersion",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "fileCount",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "filesDigest",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "ingestedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "ingestedBy",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "locator",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "repositoryId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "snapshotId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "unitCount",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "name": "knowledge_units",
+      "fields": [
+        {
+          "name": "attributes",
+          "type": "json",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "blob",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "exported",
+          "type": "boolean",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "extractorVersion",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "fileKey",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "lineEnd",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "lineStart",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "ordinal",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "repositoryId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "signature",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
       "name": "registry_records",
       "fields": [
         {
@@ -382,6 +601,60 @@
       "sparse": false
     },
     {
+      "name": "files_by_snapshot",
+      "collection": "knowledge_files",
+      "fields": [
+        "snapshotId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "knowledge_snapshots_snapshotId_unique",
+      "collection": "knowledge_snapshots",
+      "fields": [
+        "snapshotId"
+      ],
+      "unique": true,
+      "sparse": false
+    },
+    {
+      "name": "snapshots_by_id",
+      "collection": "knowledge_snapshots",
+      "fields": [
+        "snapshotId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "snapshots_by_repository",
+      "collection": "knowledge_snapshots",
+      "fields": [
+        "repositoryId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "units_by_file",
+      "collection": "knowledge_units",
+      "fields": [
+        "fileKey"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "units_by_repository",
+      "collection": "knowledge_units",
+      "fields": [
+        "repositoryId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
       "name": "records_by_from",
       "collection": "registry_records",
       "fields": [
@@ -473,6 +746,21 @@
     {
       "name": "intel_events-service-only",
       "resource": "intel_events",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_snapshots-service-only",
+      "resource": "knowledge_snapshots",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_files-service-only",
+      "resource": "knowledge_files",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_units-service-only",
+      "resource": "knowledge_units",
       "capabilities": []
     }
   ]

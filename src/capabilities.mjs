@@ -83,7 +83,7 @@ const found = (value, what) => {
  * The capability definitions over an inspector. `onRead` is told about every successful read (capability and caller),
  * so the host can log data access without this module knowing about logs.
  */
-export function intelCapabilities(inspector, { onRead = () => {} } = {}) {
+export function intelCapabilities(inspector, { onRead = () => {}, knowledge = null } = {}) {
   const read = (name, description, input, output, handler) =>
     defineCapability({
       name,
@@ -103,6 +103,7 @@ export function intelCapabilities(inspector, { onRead = () => {} } = {}) {
     });
 
   return [
+    ...(knowledge ? knowledgeCapabilities(knowledge, read) : []),
     read(
       'intel.status',
       'Service health, storage readiness, record counts per dataset, the newest accepted event, publisher activity, and data freshness. Start here.',
@@ -177,8 +178,55 @@ export function intelCapabilities(inspector, { onRead = () => {} } = {}) {
   ];
 }
 
+/**
+ * Boundry knowledge, read-only: ingested repository snapshots, ranked `boundry.context/1` answers with provenance, and
+ * bounded source reads for follow-up questions. The same capabilities serve every model and agent, over AppPort HTTP
+ * and MCP; nothing here is specific to a model provider, and nothing calls a model.
+ */
+function knowledgeCapabilities(knowledge, read) {
+  const repository = str('Repository: owner/name (e.g. rkendel1/feltkit), host/owner/name, or a registry id repository:github.com/owner/name.', { minLength: 1, maxLength: 300 });
+  const commit = str('A commit id or prefix of an ingested snapshot. Omit for the current (newest ingested) snapshot.', { minLength: 4, maxLength: 40, pattern: '^[0-9a-f]+$' });
+  return [
+    read(
+      'intel.knowledge.snapshots',
+      'Repository snapshots ingested into Boundry knowledge: repository, commit, commit time, whether each is current (newest ingested) or historical, extractor version, file and unit counts, and when it was ingested.',
+      obj({ repository }),
+      obj({ snapshots: { type: 'array', items: open } }, ['snapshots']),
+      async (args) => ({ snapshots: (await knowledge.snapshots(args)).map(({ filesDigest, ingestedBy, ...s }) => s) }),
+    ),
+    read(
+      'intel.knowledge.context',
+      'Ask Boundry knowledge a question about Boundry repositories (FeltKit, FeltDB, AppPort, …). Returns boundry.context/1: ranked findings, each with repository, commit, path, line range and blob, its basis (implementation, test, documentation, manifest, example, configuration), snapshot status, evidence (tests and files that name it, docs that mention it, documented identifiers not implemented), a source excerpt read from git, and the limitations of the answer. Call again with a narrower question or intel.knowledge.source to follow up.',
+      obj({
+        question: str('The question, in words and/or code identifiers.', { minLength: 3, maxLength: 2000 }),
+        repository,
+        commit,
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Most findings to return (default 8).' },
+        kinds: { type: 'array', items: { type: 'string', enum: ['function', 'class', 'constant', 'type', 'export', 'test', 'section', 'package', 'script', 'record', 'file'] }, maxItems: 11, description: 'Only findings of these kinds.' },
+        maxExcerptLines: { type: 'integer', minimum: 0, maximum: 80, description: 'Most excerpt lines per finding (default 30; 0 for none).' },
+        budgetChars: { type: 'integer', minimum: 1000, maximum: 60000, description: 'Size budget for the findings, in characters (default 12000).' },
+      }, ['question']),
+      { ...open, required: ['schema', 'query', 'snapshots', 'findings', 'limitations'] },
+      (args) => knowledge.context(args),
+    ),
+    read(
+      'intel.knowledge.source',
+      'Read up to 200 lines of one file of an ingested snapshot, from git at that commit, with its blob id. For following up a finding.',
+      obj({
+        repository,
+        commit,
+        path: str('Path in the repository, as a finding names it.', { minLength: 1, maxLength: 1000 }),
+        startLine: { type: 'integer', minimum: 1, description: 'First line (default 1).' },
+        endLine: { type: 'integer', minimum: 1, description: 'Last line (at most startLine + 199).' },
+      }, ['repository', 'path']),
+      { ...open, required: ['repositoryId', 'commit', 'path', 'available'] },
+      async (args) => found(await knowledge.source(args), 'file in an ingested snapshot'),
+    ),
+  ];
+}
+
 /** The AppPort application over the read capabilities. */
-export function createIntelApplication(inspector, { version = '0.0.0', onRead } = {}) {
+export function createIntelApplication(inspector, { version = '0.0.0', onRead, knowledge = null } = {}) {
   return createApplication({
     application: {
       id: APPLICATION_ID,
@@ -186,7 +234,7 @@ export function createIntelApplication(inspector, { version = '0.0.0', onRead } 
       version,
       description: 'Read-only inspection of what Boundry Intel has accepted and recorded: events, publishers, registry records, freshness and ingestion failures.',
     },
-    capabilities: intelCapabilities(inspector, { onRead }),
+    capabilities: intelCapabilities(inspector, { onRead, knowledge }),
     authorizer: permissionAuthorizer(),
   });
 }

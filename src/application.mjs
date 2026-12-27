@@ -16,32 +16,40 @@
  * | `registry_records`, `registry_revisions`        | `store.mjs`          | `boundry.registry/1` documents and history |
  * | `intel_publishers`                              | `publishers.mjs`     | publisher identities (hash only, no key)   |
  * | `intel_events`                                  | `acceptance.mjs`     | accepted `boundry.event/1` envelopes       |
+ * | `knowledge_snapshots`, `knowledge_files`,       | `knowledge/store.mjs`| ingested repository snapshots and the      |
+ * | `knowledge_units`                               |                      | located units extracted from them          |
+ *
+ * Version 2 added the three knowledge collections and changed nothing else: every version 1 collection, field and
+ * index is identical, so a version 1 store evolves to version 2 without rewriting a record.
  */
 import { defineStateContract } from '@feltdb/core';
 
 import { REGISTRY_COLLECTION_SPEC } from './store.mjs';
 import { PUBLISHER_COLLECTION_SPEC } from './publishers.mjs';
 import { EVENT_COLLECTION_SPEC } from './acceptance.mjs';
+import { KNOWLEDGE_COLLECTION_SPEC } from './knowledge/store.mjs';
 
 export const APPLICATION_NAME = 'boundry-intel';
-export const APPLICATION_VERSION = 1;
+export const APPLICATION_VERSION = 2;
 
 /** Every collection of the Boundry Intel application, with the field and index declarations of its owning module. */
 export const BOUNDRY_INTEL_CONTRACT = Object.freeze({
   name: APPLICATION_NAME,
   version: APPLICATION_VERSION,
-  collections: Object.freeze({ ...REGISTRY_COLLECTION_SPEC, ...PUBLISHER_COLLECTION_SPEC, ...EVENT_COLLECTION_SPEC }),
+  collections: Object.freeze({ ...REGISTRY_COLLECTION_SPEC, ...PUBLISHER_COLLECTION_SPEC, ...EVENT_COLLECTION_SPEC, ...KNOWLEDGE_COLLECTION_SPEC }),
 });
 
 export const boundryIntelStateContract = () => defineStateContract(BOUNDRY_INTEL_CONTRACT);
 
 /**
- * Installs the application contract on `db`, once. Returns true when it was installed, false when the store already
- * had it: a store governed by a different contract throws, because that store belongs to another application and
- * silently taking it over would be the opposite of a durable home for this data.
+ * Installs the application contract on `db`, or evolves an earlier version of it. Returns true when it installed or
+ * evolved the contract now, false when the store already had this version (or a newer one). A store governed by a
+ * different contract throws, because that store belongs to another application and silently taking it over would be
+ * the opposite of a durable home for this data.
  */
 export async function prepare(db) {
-  if (await db.stateContract.active()) return false;
+  const active = await db.stateContract.active();
+  if (active && active.name === APPLICATION_NAME && active.version >= APPLICATION_VERSION) return false;
   await db.stateContract.evolve(boundryIntelStateContract());
   return true;
 }
