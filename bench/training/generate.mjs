@@ -23,6 +23,7 @@
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -127,6 +128,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { values } = parseArgs({ options: { source: { type: 'string' }, owner: { type: 'string' }, name: { type: 'string' }, commit: { type: 'string', default: 'HEAD' }, holdout: { type: 'string', multiple: true, default: [] }, visibility: { type: 'string', default: 'private' }, out: { type: 'string' } } });
   const holdoutPaths = new Set(values.holdout.flatMap((p) => JSON.parse(readFileSync(p, 'utf8')).tasks.flatMap((t) => t.verify.map((v) => v.path))));
   const tmp = await mkdtemp(join(tmpdir(), 'boundry-generate-'));
+  // An interrupted run (Ctrl-C, a kill) must not leave its temporary store behind.
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { rmSync(tmp, { recursive: true, force: true }); process.exit(130); });
   const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel', path: tmp, access: 'shared' });
   try {
     await prepare(db);

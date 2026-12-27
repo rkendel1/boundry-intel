@@ -150,6 +150,8 @@ test('durability: records and the contract survive closing and reopening the Fel
     assert.equal((await store.assert(docs.product())).status, 'unchanged');
   } finally {
     await db.close();
+    const { rm } = await import('node:fs/promises');
+    await rm(path, { recursive: true, force: true });
   }
 });
 
