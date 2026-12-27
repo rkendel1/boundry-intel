@@ -4,109 +4,523 @@
   "title": "boundry.context/1",
   "description": "A model-independent answer from Boundry knowledge: ranked findings located in ingested repository snapshots, each with its basis, snapshot status, evidence and an optional excerpt read from git, plus the answer's limitations. score is retrieval relevance, not confidence in truth.",
   "type": "object",
-  "required": ["schema", "query", "ranking", "snapshots", "findings", "limitations", "budget"],
+  "required": [
+    "schema",
+    "query",
+    "ranking",
+    "snapshots",
+    "findings",
+    "limitations",
+    "budget"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema": { "const": "boundry.context/1" },
+    "schema": {
+      "const": "boundry.context/1"
+    },
     "query": {
       "type": "object",
-      "required": ["question", "repository", "commit"],
+      "required": [
+        "question",
+        "repository",
+        "commit"
+      ],
       "additionalProperties": false,
       "properties": {
-        "question": { "type": "string" },
-        "repository": { "type": ["string", "null"] },
-        "commit": { "type": ["string", "null"] }
+        "question": {
+          "type": "string"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
-    "ranking": { "type": "string" },
-    "snapshots": { "type": "array", "items": { "$ref": "#/$defs/snapshot" } },
-    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
-    "limitations": { "type": "array", "items": { "type": "string" } },
+    "ranking": {
+      "type": "string"
+    },
+    "snapshots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/snapshot"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "budget": {
       "type": "object",
-      "required": ["chars", "used", "omitted"],
+      "required": [
+        "chars",
+        "used",
+        "omitted"
+      ],
       "additionalProperties": false,
-      "properties": { "chars": { "type": "integer" }, "used": { "type": "integer" }, "omitted": { "type": "integer" } }
+      "properties": {
+        "chars": {
+          "type": "integer"
+        },
+        "used": {
+          "type": "integer"
+        },
+        "omitted": {
+          "type": "integer"
+        }
+      }
     }
   },
   "$defs": {
     "snapshot": {
       "type": "object",
-      "required": ["snapshotId", "repositoryId", "commit", "committedAt", "status", "extractorVersion", "fileCount", "unitCount", "ingestedAt", "locator"],
+      "required": [
+        "snapshotId",
+        "repositoryId",
+        "commit",
+        "committedAt",
+        "status",
+        "extractorVersion",
+        "fileCount",
+        "unitCount",
+        "ingestedAt",
+        "locator"
+      ],
       "additionalProperties": false,
       "properties": {
-        "snapshotId": { "type": "string", "pattern": "^knowledge-snapshot:" },
-        "repositoryId": { "type": "string", "pattern": "^repository:" },
-        "ref": { "type": ["string", "null"] },
-        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-        "committedAt": { "type": "string", "format": "date-time" },
-        "status": { "enum": ["current", "historical"] },
-        "extractorVersion": { "type": "string" },
-        "fileCount": { "type": "integer" },
-        "unitCount": { "type": "integer" },
-        "ingestedAt": { "type": "string", "format": "date-time" },
-        "locator": { "type": "string" }
+        "snapshotId": {
+          "type": "string",
+          "pattern": "^knowledge-snapshot:"
+        },
+        "repositoryId": {
+          "type": "string",
+          "pattern": "^repository:"
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "committedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "enum": [
+            "current",
+            "historical"
+          ]
+        },
+        "extractorVersion": {
+          "type": "string"
+        },
+        "fileCount": {
+          "type": "integer"
+        },
+        "unitCount": {
+          "type": "integer"
+        },
+        "ingestedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "locator": {
+          "type": "string"
+        }
       }
     },
     "finding": {
       "type": "object",
-      "required": ["id", "kind", "name", "basis", "exported", "score", "location", "snapshot", "signature", "summary", "evidence", "excerpt"],
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "basis",
+        "exported",
+        "score",
+        "location",
+        "snapshot",
+        "signature",
+        "summary",
+        "evidence",
+        "excerpt",
+        "authority"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string" },
-        "kind": { "enum": ["file", "function", "class", "constant", "type", "export", "test", "section", "package", "script", "record"] },
-        "name": { "type": "string" },
-        "basis": { "enum": ["implementation", "test", "documentation", "manifest", "example", "configuration"] },
-        "exported": { "type": "boolean" },
-        "score": { "type": "number" },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "function",
+            "class",
+            "constant",
+            "type",
+            "export",
+            "test",
+            "section",
+            "package",
+            "script",
+            "record"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "basis": {
+          "enum": [
+            "implementation",
+            "test",
+            "documentation",
+            "manifest",
+            "example",
+            "configuration"
+          ]
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "score": {
+          "type": "number"
+        },
         "location": {
           "type": "object",
-          "required": ["repositoryId", "commit", "path", "blob", "lineStart", "lineEnd", "url"],
+          "required": [
+            "repositoryId",
+            "commit",
+            "path",
+            "blob",
+            "lineStart",
+            "lineEnd",
+            "url"
+          ],
           "additionalProperties": false,
           "properties": {
-            "repositoryId": { "type": "string" },
-            "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-            "path": { "type": "string" },
-            "blob": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
-            "lineStart": { "type": "integer", "minimum": 1 },
-            "lineEnd": { "type": "integer", "minimum": 1 },
-            "url": { "type": ["string", "null"] }
+            "repositoryId": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "path": {
+              "type": "string"
+            },
+            "blob": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40,64}$"
+            },
+            "lineStart": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "lineEnd": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         },
         "snapshot": {
           "type": "object",
-          "required": ["status", "extractorVersion"],
+          "required": [
+            "status",
+            "extractorVersion"
+          ],
           "additionalProperties": false,
-          "properties": { "status": { "enum": ["current", "historical"] }, "extractorVersion": { "type": "string" } }
+          "properties": {
+            "status": {
+              "enum": [
+                "current",
+                "historical"
+              ]
+            },
+            "extractorVersion": {
+              "type": "string"
+            }
+          }
         },
-        "signature": { "type": ["string", "null"] },
-        "summary": { "type": ["string", "null"] },
+        "signature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "evidence": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "testedBy": { "type": "array", "items": { "type": "string" } },
-            "referencedBy": { "type": "array", "items": { "type": "string" } },
-            "documentedIn": { "type": "array", "items": { "type": "string" } },
+            "testedBy": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "referencedBy": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "documentedIn": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "mentions": {
               "type": "object",
-              "required": ["implemented", "notFoundInSnapshot"],
+              "required": [
+                "implemented",
+                "notFoundInSnapshot"
+              ],
               "additionalProperties": false,
-              "properties": { "implemented": { "type": "array", "items": { "type": "string" } }, "notFoundInSnapshot": { "type": "array", "items": { "type": "string" } } }
+              "properties": {
+                "implemented": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "notFoundInSnapshot": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
             },
-            "facts": { "type": "object" }
+            "facts": {
+              "type": "object"
+            },
+            "versionClaims": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "package",
+                  "line",
+                  "claimed",
+                  "manifestVersion",
+                  "manifestPath",
+                  "verdict"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "package": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "claimed": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "manifestVersion": {
+                    "type": "string"
+                  },
+                  "manifestPath": {
+                    "type": "string"
+                  },
+                  "verdict": {
+                    "enum": [
+                      "agrees",
+                      "contradicts"
+                    ]
+                  }
+                }
+              }
+            },
+            "release": {
+              "type": "object",
+              "required": [
+                "declaredVersion",
+                "declaredVersionPublished",
+                "newestIngested"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "declaredVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "declaredVersionPublished": {
+                  "type": "boolean"
+                },
+                "newestIngested": {
+                  "type": "object",
+                  "required": [
+                    "artifactId",
+                    "version",
+                    "publishedAt",
+                    "topLevel"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "publishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "topLevel": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "excerpt": {
           "anyOf": [
-            { "type": "null" },
+            {
+              "type": "null"
+            },
             {
               "type": "object",
-              "required": ["lineStart", "lineEnd", "truncated", "text"],
+              "required": [
+                "lineStart",
+                "lineEnd",
+                "truncated",
+                "text"
+              ],
               "additionalProperties": false,
-              "properties": { "lineStart": { "type": "integer" }, "lineEnd": { "type": "integer" }, "truncated": { "type": "boolean" }, "text": { "type": "string" } }
+              "properties": {
+                "lineStart": {
+                  "type": "integer"
+                },
+                "lineEnd": {
+                  "type": "integer"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
             }
           ]
+        },
+        "authority": {
+          "type": "object",
+          "description": "Separate kinds of authority for this finding (boundry.authority/1); never combined into one score. 'unknown' means no evidence was looked for or none is ingested.",
+          "required": [
+            "documented",
+            "implemented",
+            "tested",
+            "released",
+            "deployed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "documented": {
+              "enum": [
+                "claims",
+                "mentioned",
+                "no"
+              ]
+            },
+            "implemented": {
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "tested": {
+              "enum": [
+                "named",
+                "unknown"
+              ]
+            },
+            "released": {
+              "anyOf": [
+                {
+                  "const": "unknown"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "artifact",
+                    "file"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact": {
+                      "type": "string"
+                    },
+                    "file": {
+                      "enum": [
+                        "identical",
+                        "changed",
+                        "compiled",
+                        "absent",
+                        "version-published",
+                        "version-not-ingested"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "deployed": {
+              "const": "unknown"
+            },
+            "contradictedBy": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }

@@ -17,7 +17,7 @@
 import { BlobReader } from './git.mjs';
 
 export const CONTEXT_SCHEMA = 'boundry.context/1';
-export const RANKING = 'bm25(k1=1.2,b=0.75)/boundry.tokenize/1';
+export const RANKING = 'bm25(k1=1.2,b=0.75)/boundry.tokenize/1/boundry.authority/1';
 
 const K1 = 1.2;
 const B = 0.75;
@@ -91,8 +91,39 @@ function buildIndex(units, files) {
     if (u.kind === 'section') for (const m of u.attributes?.mentions ?? []) (docsMentioning.get(m) ?? docsMentioning.set(m, []).get(m)).push(`${u.path}#L${u.lineStart} ${u.name}`);
     if ((SYMBOL_KINDS.has(u.kind) && u.role !== 'test') || u.kind === 'package') symbols.add(u.name);
   }
+  // Deterministic regardless of storage order: by path, then line.
+  const byLocation = (x, y) => { const [px, lx] = x.split('#L'); const [py, ly] = y.split('#L'); return px < py ? -1 : px > py ? 1 : parseInt(lx, 10) - parseInt(ly, 10); };
+  for (const list of docsMentioning.values()) list.sort(byLocation);
   const codeFiles = units.filter((u) => u.kind === 'file' && u.attributes?.identifiers).length;
-  return { docs, df, avgdl, n: docs.length, testsNaming, filesNaming, docsMentioning, symbols, files, codeFiles };
+  // The implementation's own statement of each package's version: its manifest at this commit.
+  const manifestVersions = new Map(units.filter((u) => u.kind === 'package' && u.attributes?.facts?.version).map((u) => [u.name, { version: u.attributes.facts.version, path: u.path }]));
+  const conflicts = new Map();
+  for (const d of docs) {
+    const verdicts = versionVerdicts(d.u, manifestVersions);
+    if (verdicts.length) conflicts.set(d.u, verdicts);
+    d.contradicted = verdicts.length > 0 && verdicts.every((v) => v.verdict === 'contradicts');
+  }
+  return { docs, df, avgdl, n: docs.length, testsNaming, filesNaming, docsMentioning, symbols, files, codeFiles, manifestVersions, conflicts };
+}
+
+/**
+ * A documentation section's version claims checked against the manifests of the same snapshot. Claims are grouped by
+ * (package, line): a line contradicts the manifest only if none of the versions on it is the manifest's version, so a
+ * line that names two packages with different versions cannot produce a false conflict. Packages with no manifest in
+ * the snapshot are not judged.
+ */
+function versionVerdicts(u, manifestVersions) {
+  if (u.kind !== 'section' || !u.attributes?.versionClaims?.length) return [];
+  const groups = new Map();
+  for (const c of u.attributes.versionClaims) {
+    if (!manifestVersions.has(c.package)) continue;
+    const k = `${c.package}\u0000${c.line}`;
+    (groups.get(k) ?? groups.set(k, { package: c.package, line: c.line, claimed: [] }).get(k)).claimed.push(c.version);
+  }
+  return [...groups.values()].map((g) => {
+    const manifest = manifestVersions.get(g.package);
+    return { package: g.package, line: g.line, claimed: [...new Set(g.claimed)], manifestVersion: manifest.version, manifestPath: manifest.path, verdict: g.claimed.includes(manifest.version) ? 'agrees' : 'contradicts' };
+  });
 }
 
 /** Tokens of a question that look like code identifiers (camelCase, snake_case, `$`, digits inside): matched exactly. */
@@ -112,8 +143,20 @@ const EXACT_NAME_BONUS = 8;
 const UNRELATED_WEIGHT = 0.4;
 const SPECIFIC_FRACTION = 0.05;
 
+/**
+ * Authority-aware weights (boundry.authority/1). Published and fixed:
+ * - a documentation section every one of whose version claims contradicts the manifest of the same snapshot is
+ *   multiplied by CONTRADICTED_WEIGHT: the implementation's own statement outranks a stale claim about it;
+ * - a question about versions or releases multiplies package manifests by VERSION_QUESTION_MANIFEST_WEIGHT, because the
+ *   manifest is the authority for the version a commit declares.
+ */
+const CONTRADICTED_WEIGHT = 0.35;
+const VERSION_QUESTION_MANIFEST_WEIGHT = 1.6;
+const VERSION_QUESTION = /\b(version|versions|release|released|releases|publish|published|latest|current|npm|ship|ships|shipped)\b/i;
+
 function bm25(index, query) {
   const q = [...new Set(tokenize(query))];
+  const versionQuestion = VERSION_QUESTION.test(query);
   const known = identifiersInQuestion(query).filter((id) => index.filesNaming.has(id) || index.symbols.has(id) || index.docsMentioning.has(id));
   // Only specific identifiers steer: one that 5% or more of the code files name (a product name, a ubiquitous type)
   // says little about where to look, so it ranks by words like any other term.
@@ -134,6 +177,8 @@ function bm25(index, query) {
       const idf = Math.log(1 + (index.n - n + 0.5) / (n + 0.5));
       s += idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * d.len) / index.avgdl)));
     }
+    if (d.contradicted) weight *= CONTRADICTED_WEIGHT;
+    if (versionQuestion && d.u.kind === 'package') weight *= VERSION_QUESTION_MANIFEST_WEIGHT;
     if (s > 0) scored.push({ u: d.u, score: s * (KIND_WEIGHT[d.u.kind] ?? 1) * weight });
   }
   return { terms: q, hits: scored.sort((a, b) => b.score - a.score || (a.u.path < b.u.path ? -1 : a.u.path > b.u.path ? 1 : a.u.lineStart - b.u.lineStart)) };
@@ -144,6 +189,7 @@ const STATIC_LIMITATIONS = [
   'Declarations are found by line patterns and extents by brace balance, not a parser: nested, computed or re-exported-by-wildcard symbols can be missed.',
   'testedBy and referencedBy mean a file names the identifier (bounded to its first 800 distinct identifiers), not that it calls it, exercises it or passes.',
   'snapshot.status "current" means the newest commit ingested for that repository and ref, not necessarily the repository\'s latest commit.',
+  'authority.released compares against ingested release artifacts only: "unknown" means no ingested artifact covers the path, not that it is unreleased. authority.tested is at most "named": no test results are recorded. authority.deployed is always "unknown".',
 ];
 
 export class KnowledgeReader {
@@ -152,6 +198,7 @@ export class KnowledgeReader {
   #cache = new Map();
   #blobs = new Map();
   #readers = new Map();
+  #artifactFiles = new Map();
 
   /**
    * @param {import('./store.mjs').KnowledgeStore} store
@@ -174,6 +221,12 @@ export class KnowledgeReader {
     return all
       .map((s) => ({ ...s, status: newest.get(`${s.repositoryId}\u0000${s.ref ?? ''}`) === s.snapshotId ? 'current' : 'historical' }))
       .filter((s) => !repository || matchesRepository(s.repositoryId, repository));
+  }
+
+  /** Ingested release artifacts, optionally of one repository, newest publication first. */
+  async artifacts({ repository } = {}) {
+    const all = await this.#store.listArtifacts();
+    return all.filter((a) => !repository || matchesRepository(a.repositoryId, repository)).map(({ artifactId, registry, packageName, version, publishedAt, integrity, repositoryId, packageDir, fileCount, fetchedAt }) => ({ artifactId, registry, packageName, version, publishedAt, integrity, repositoryId, packageDir, fileCount, fetchedAt }));
   }
 
   /** The snapshot a request names: a repository (full id, owner/name or name) and optionally a commit or its prefix. */
@@ -236,6 +289,7 @@ export class KnowledgeReader {
     const pooled = [];
     for (const snapshot of snapshots) {
       const index = await this.#index(snapshot);
+      index.releases = await this.#releases(snapshot.repositoryId);
       const { hits } = bm25(index, question);
       for (const h of hits) if (!kinds || kinds.includes(h.u.kind)) pooled.push({ ...h, snapshot, index });
     }
@@ -275,6 +329,19 @@ export class KnowledgeReader {
       perFile.set(fk, (perFile.get(fk) ?? 0) + 1);
     }
     if (findings.length === 0) limitations.unshift('No unit in the selected snapshots matches the question\'s terms.');
+    // Conflicts are reported, never resolved silently: every documentation claim in the snapshot that contradicts a
+    // manifest among the findings, or that is itself a finding, whether or not demotion kept the document in the list.
+    const reported = new Set();
+    const report = (path, v) => {
+      const line = `Documentation ${path}:${v.line} claims ${v.package} ${v.claimed.join(' / ')}; the manifest ${v.manifestPath} at this commit declares ${v.manifestVersion}. Prefer the manifest.`;
+      if (!reported.has(line)) { reported.add(line); limitations.unshift(line); }
+    };
+    const packagesFound = new Set(findings.filter((f) => f.kind === 'package').map((f) => f.name));
+    for (const snapshot of snapshots) {
+      const index = await this.#index(snapshot);
+      for (const [u, verdicts] of index.conflicts) for (const v of verdicts) if (v.verdict === 'contradicts' && packagesFound.has(v.package)) report(u.path, v);
+    }
+    for (const f of findings) for (const v of f.evidence.versionClaims ?? []) if (v.verdict === 'contradicts') report(f.location.path, v);
     if (findings.some((f) => f.excerpt === null) && snapshots.some((s) => !this.#sourceDir(s.repositoryId))) {
       limitations.unshift('No source checkout is configured for at least one repository, so findings carry locations without excerpts.');
     }
@@ -304,6 +371,19 @@ export class KnowledgeReader {
       evidence.mentions = { implemented: idents.filter((m) => index.symbols.has(m)), notFoundInSnapshot: idents.filter((m) => !index.symbols.has(m)) };
     }
     if (u.attributes?.facts) evidence.facts = u.attributes.facts;
+    const verdicts = index.conflicts.get(u) ?? [];
+    if (verdicts.length) evidence.versionClaims = verdicts;
+    const release = releaseOf(u, index.releases ?? []);
+    if (release.package) evidence.release = release.package;
+    const contradictions = verdicts.filter((v) => v.verdict === 'contradicts');
+    const authority = {
+      documented: u.role === 'documentation' ? 'claims' : (index.docsMentioning.get(u.name)?.length ? 'mentioned' : 'no'),
+      implemented: u.role === 'documentation' || u.role === 'test' ? 'no' : 'yes',
+      tested: evidence.testedBy?.length ? 'named' : 'unknown',
+      released: release.status,
+      deployed: 'unknown',
+      ...(contradictions.length ? { contradictedBy: contradictions.map((v) => `${v.manifestPath} (${v.package} ${v.manifestVersion})`) } : {}),
+    };
     return {
       id: `${snapshot.snapshotId}:${u.path}#L${u.lineStart}-L${u.lineEnd}`,
       kind: u.kind,
@@ -321,11 +401,29 @@ export class KnowledgeReader {
         url: snapshot.locator.startsWith('https://github.com/') ? `${snapshot.locator.replace('/tree/', '/blob/')}/${u.path}#L${u.lineStart}-L${u.lineEnd}` : null,
       },
       snapshot: { status: snapshot.status, extractorVersion: snapshot.extractorVersion },
+      authority,
       signature: u.signature || null,
       summary: u.summary || null,
       evidence,
       excerpt: await this.#excerpt(snapshot, u, maxExcerptLines),
     };
+  }
+
+  /**
+   * Release artifacts of a repository with their file maps, newest publication first. Re-listed on every call (a cheap
+   * query) so a newly ingested artifact is seen at once; each artifact's files are cached (an artifact never changes).
+   */
+  async #releases(repositoryId) {
+    const artifacts = await this.#store.listArtifacts({ repositoryId });
+    const out = [];
+    for (const a of artifacts) {
+      if (!this.#artifactFiles.has(a.artifactId)) {
+        const files = await this.#store.artifactFiles(a.artifactId);
+        this.#artifactFiles.set(a.artifactId, new Map(files.map((f) => [f.path, f])));
+      }
+      out.push({ ...a, files: this.#artifactFiles.get(a.artifactId) });
+    }
+    return out;
   }
 
   /** Ends the git processes this reader started. */
@@ -352,6 +450,45 @@ export class KnowledgeReader {
   }
 }
 
+const CODE_FILE = /\.(mjs|cjs|js|jsx|ts|tsx|mts|cts)$/;
+const stemOf = (path) => path.slice(path.lastIndexOf('/') + 1).replace(/\.(d\.)?[cm]?[jt]sx?$/, '');
+
+/**
+ * Whether a unit's file shipped in the newest ingested artifact whose package directory contains it:
+ * - `identical`: the artifact holds the same path with the same blob id (the same bytes);
+ * - `changed`: the artifact holds the path with other bytes (the repository moved on since that release);
+ * - `compiled`: the source is not shipped, but a shipped code file of the same name names the symbol;
+ * - `absent`: not in the artifact; `unknown`: no ingested artifact covers this path.
+ * For a package manifest: whether the version it declares is an ingested published version of that package.
+ */
+function releaseOf(u, releases) {
+  if (u.kind === 'package') {
+    const ofPackage = releases.filter((a) => a.packageName === u.name);
+    if (ofPackage.length) {
+      const declared = u.attributes?.facts?.version ?? null;
+      const match = ofPackage.find((a) => a.version === declared);
+      const newest = ofPackage[0];
+      const topLevel = [...new Set([...newest.files.keys()].map((p) => p.split('/')[0]))].sort().slice(0, 40);
+      return {
+        status: { artifact: (match ?? newest).artifactId, file: match ? 'version-published' : 'version-not-ingested' },
+        package: { declaredVersion: declared, declaredVersionPublished: Boolean(match), newestIngested: { artifactId: newest.artifactId, version: newest.version, publishedAt: newest.publishedAt, topLevel } },
+      };
+    }
+  }
+  const covering = releases.filter((a) => a.packageDir === '' || u.path.startsWith(`${a.packageDir}/`));
+  if (covering.length === 0) return { status: 'unknown', package: null };
+  const a = covering[0];
+  const rel = a.packageDir === '' ? u.path : u.path.slice(a.packageDir.length + 1);
+  const shipped = a.files.get(rel);
+  let file = 'absent';
+  if (shipped) file = shipped.blob === u.blob ? 'identical' : 'changed';
+  else if (SYMBOL_KINDS.has(u.kind) && u.name.length >= 4 && CODE_FILE.test(u.path)) {
+    const stem = stemOf(u.path);
+    for (const [p, f] of a.files) if (CODE_FILE.test(p) && stemOf(p) === stem && f.identifiers?.includes(u.name)) { file = 'compiled'; break; }
+  }
+  return { status: { artifact: a.artifactId, file }, package: null };
+}
+
 function matchesRepository(repositoryId, wanted) {
   const w = wanted.replace(/^repository:/, '').replace(/^https:\/\//, '').replace(/\.git$/, '');
   const id = repositoryId.slice('repository:'.length);
@@ -376,6 +513,9 @@ export function renderContext(ctx) {
     const where = `${f.location.path}:${f.location.lineStart}-${f.location.lineEnd}`;
     out.push(`## [${i + 1}] ${f.kind} ${f.name} — ${where}`);
     out.push(`basis: ${f.basis}; snapshot: ${f.snapshot.status}${f.exported ? '; exported' : ''}`);
+    const a = f.authority;
+    if (a) out.push(`authority: implemented ${a.implemented}; documented ${a.documented}; tested ${a.tested}; released ${typeof a.released === 'string' ? a.released : `${a.released.file} in ${a.released.artifact}`}; deployed ${a.deployed}${a.contradictedBy ? `; CONTRADICTED by ${a.contradictedBy.join(', ')}` : ''}`);
+    if (f.evidence.release) out.push(`release: declares ${f.evidence.release.declaredVersion} (${f.evidence.release.declaredVersionPublished ? 'published' : 'not among ingested published versions'}); newest ingested ${f.evidence.release.newestIngested.artifactId}, published ${f.evidence.release.newestIngested.publishedAt ?? 'at an unknown time'}, ships: ${f.evidence.release.newestIngested.topLevel.join(', ')}`);
     if (f.summary) out.push(`summary: ${f.summary}`);
     if (f.evidence.facts) out.push(`facts: ${JSON.stringify(f.evidence.facts)}`);
     if (f.evidence.testedBy?.length) out.push(`named by tests: ${f.evidence.testedBy.join(', ')}`);

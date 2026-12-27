@@ -4,13 +4,15 @@
  *
  *   node scripts/knowledge.mjs ingest  --dir <git checkout> --repository <owner>/<name> [--rev HEAD] [--ref main]
  *   node scripts/knowledge.mjs sync    --config <sources.json>
+ *   node scripts/knowledge.mjs artifact --package <name>@<version> --repository <owner>/<name> [--package-dir <dir>]
  *   node scripts/knowledge.mjs snapshots [--repository <owner>/<name>]
  *   node scripts/knowledge.mjs context "<question>" [--repository r] [--commit c] [--limit 8] [--json]
  *
  * `--data <dir>` (default `.knowledge/`, or BOUNDRY_KNOWLEDGE_DATA) is the FeltDB directory. Source checkouts for
  * excerpts come from `--config` (see config/knowledge-sources.example.json) or, for `ingest`, from `--dir`.
  *
- * Deterministic and offline: it reads git and the local store, and calls no model.
+ * Deterministic: it reads git and the local store, and calls no model. Only `artifact` uses the network (the npm
+ * registry), and it verifies every tarball against the registry's integrity before reading it.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -19,7 +21,7 @@ import { parseArgs } from 'node:util';
 import { createFeltDB } from '@feltdb/core';
 
 import { prepare } from '../src/application.mjs';
-import { KnowledgeReader, KnowledgeStore, ingestRepository, renderContext, repositoryIdOf } from '../src/knowledge/index.mjs';
+import { KnowledgeReader, KnowledgeStore, ingestArtifact, ingestRepository, renderContext, repositoryIdOf } from '../src/knowledge/index.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -31,6 +33,8 @@ const { values, positionals } = parseArgs({
     ref: { type: 'string' },
     commit: { type: 'string' },
     config: { type: 'string' },
+    package: { type: 'string' },
+    'package-dir': { type: 'string', default: '' },
     limit: { type: 'string', default: '8' },
     json: { type: 'boolean', default: false },
   },
@@ -62,15 +66,24 @@ try {
       const out = await ingestRepository(store, { dir: resolve(configDir, r.dir), repository: r, rev: r.rev ?? 'HEAD', ref: r.ref ?? null });
       print({ repository: `${r.owner}/${r.name}`, status: out.status, snapshotId: out.snapshot.snapshotId, ...out.stats });
     }
+  } else if (command === 'artifact') {
+    const at = values.package?.lastIndexOf('@') ?? -1;
+    if (!values.package || at <= 0 || !values.repository) throw new Error('artifact needs --package <name>@<version> and --repository <owner>/<name>');
+    const [owner, name] = values.repository.split('/');
+    const r = await ingestArtifact(store, { packageName: values.package.slice(0, at), version: values.package.slice(at + 1), repository: { owner, name }, packageDir: values['package-dir'] });
+    print({ status: r.status, artifactId: r.artifact.artifactId, publishedAt: r.artifact.publishedAt, files: r.artifact.fileCount, packageDir: r.artifact.packageDir });
   } else if (command === 'snapshots') {
-    print((await reader.snapshots({ repository: values.repository })).map(({ snapshotId, status, committedAt, fileCount, unitCount, ingestedAt }) => ({ snapshotId, status, committedAt, fileCount, unitCount, ingestedAt })));
+    print({
+      snapshots: (await reader.snapshots({ repository: values.repository })).map(({ snapshotId, status, committedAt, fileCount, unitCount, ingestedAt }) => ({ snapshotId, status, committedAt, fileCount, unitCount, ingestedAt })),
+      artifacts: await reader.artifacts({ repository: values.repository }),
+    });
   } else if (command === 'context') {
     const question = rest.join(' ');
     if (!question) throw new Error('context needs a question');
     const ctx = await reader.context({ question, repository: values.repository, commit: values.commit, limit: Number(values.limit) });
     print(values.json ? ctx : renderContext(ctx));
   } else {
-    print('usage: knowledge <ingest|sync|snapshots|context> … (see the header of scripts/knowledge.mjs)');
+    print('usage: knowledge <ingest|sync|artifact|snapshots|context> … (see the header of scripts/knowledge.mjs)');
     process.exitCode = 64;
   }
 } finally {

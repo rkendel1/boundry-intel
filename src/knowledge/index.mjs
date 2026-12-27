@@ -4,6 +4,7 @@
  */
 export { EXTRACTOR_VERSION, extractFile, isIndexable, roleOf, identifiersOf } from './extract.mjs';
 export { resolveCommit, listTree, readBlob, readBlobs, BlobReader } from './git.mjs';
-export { KnowledgeStore, KNOWLEDGE_COLLECTIONS, KNOWLEDGE_COLLECTION_SPEC, repositoryIdOf, snapshotIdOf, fileKeyOf } from './store.mjs';
+export { KnowledgeStore, KNOWLEDGE_COLLECTIONS, KNOWLEDGE_COLLECTION_SPEC, repositoryIdOf, snapshotIdOf, fileKeyOf, artifactIdOf } from './store.mjs';
+export { ingestArtifact, ArtifactError, gitBlobId, verifyIntegrity, untar } from './artifact.mjs';
 export { ingestRepository } from './ingest.mjs';
 export { KnowledgeReader, CONTEXT_SCHEMA, RANKING, renderContext, tokenize } from './retrieve.mjs';

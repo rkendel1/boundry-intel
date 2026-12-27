@@ -28,14 +28,16 @@ import { createFeltDB } from '@feltdb/core';
 import { digestOf } from '@appport/protocol';
 
 import { prepare } from '../src/application.mjs';
-import { KnowledgeReader, KnowledgeStore, ingestRepository, renderContext } from '../src/knowledge/index.mjs';
-import { complete, systemPrompts, grade, loadDataset, parseModel, retrievalScore, verifyDataset } from './lib.mjs';
+import { KnowledgeReader, KnowledgeStore, RANKING, ingestArtifact, ingestRepository, renderContext } from '../src/knowledge/index.mjs';
+import { complete, systemPrompts, grade, loadDataset, parseModel, retrievalScore, verifyArtifacts, verifyDataset } from './lib.mjs';
 
 const { values } = parseArgs({
   options: {
     source: { type: 'string' },
     dataset: { type: 'string' },
     subject: { type: 'string' },
+    artifacts: { type: 'string', default: '' },
+    samples: { type: 'string', default: '1' },
     models: { type: 'string', default: 'openai:gpt-5.4-mini,nebius:Qwen/Qwen3-30B-A3B-Instruct-2507' },
     conditions: { type: 'string', default: 'base,knowledge' },
     limit: { type: 'string', default: '8' },
@@ -50,7 +52,7 @@ const phases = {};
 let mark = Date.now();
 const phase = (name) => { const now = Date.now(); phases[name] = now - mark; mark = now; process.stderr.write(`phase ${name}: ${phases[name]} ms\n`); };
 const { dataset, digest: datasetDigest } = loadDataset(values.dataset);
-const problems = verifyDataset(dataset, values.source);
+const problems = [...verifyDataset(dataset, values.source), ...(dataset.tasks.some((t) => t.verifyArtifact) ? await verifyArtifacts(dataset) : [])];
 if (problems.length) {
   process.stderr.write(`dataset evidence does not hold; not running:\n${problems.map((p) => `  - ${p}`).join('\n')}\n`);
   process.exit(1);
@@ -66,6 +68,13 @@ try {
   await prepare(db);
   const store = new KnowledgeStore(db);
   const ingested = await ingestRepository(store, { dir: resolve(values.source), repository: dataset.repository, rev: dataset.commit, ref: 'eval' });
+  // Release artifacts as evidence: `--artifacts name@version:packageDir,…` (recorded in the run's settings).
+  const artifacts = values.artifacts.split(',').filter(Boolean).map((spec) => {
+    const [pv, packageDir = ''] = spec.split(':');
+    const at = pv.lastIndexOf('@');
+    return { packageName: pv.slice(0, at), version: pv.slice(at + 1), packageDir };
+  });
+  for (const a of artifacts) await ingestArtifact(store, { ...a, repository: dataset.repository });
   phase('ingest');
   const reader = new KnowledgeReader(store, { sourceDir: () => resolve(values.source) });
   const repository = `${dataset.repository.owner}/${dataset.repository.name}`;
@@ -95,20 +104,25 @@ try {
           const messages = condition === 'knowledge'
             ? [{ role: 'system', content: SYSTEM_KNOWLEDGE }, { role: 'user', content: `${ctx.rendered}\n\n---\nQuestion: ${task.question}` }]
             : [{ role: 'system', content: SYSTEM_BASE }, { role: 'user', content: task.question }];
-          let out;
-          try {
-            out = await complete(model, messages);
-          } catch (error) {
-            out = { text: null, error: error.message, usage: null, latencyMs: null };
+          for (let sample = 1; sample <= Number(values.samples); sample += 1) {
+            let out;
+            try {
+              out = await complete(model, messages);
+            } catch (error) {
+              out = { text: null, error: error.message, usage: null, latencyMs: null };
+            }
+            const g = out.text === null ? { pass: false, groups: task.expect.map(() => 0), forbidden: [], coverage: 0 } : grade(task, out.text);
+            results.push({ model: model.spec, servedModel: out.servedModel ?? null, condition, taskId: task.id, sample, category: task.category, contextDigest: condition === 'knowledge' ? ctx.digest : null, answer: out.text, error: out.error ?? null, ...g, usage: out.usage, latencyMs: out.latencyMs });
+            process.stderr.write(`${model.spec} ${condition} ${task.id}#${sample} ${g.pass ? 'PASS' : 'fail'}${out.error ? ` (${out.error.slice(0, 80)})` : ''}\n`);
           }
-          const g = out.text === null ? { pass: false, groups: task.expect.map(() => 0), forbidden: [], coverage: 0 } : grade(task, out.text);
-          results.push({ model: model.spec, servedModel: out.servedModel ?? null, condition, taskId: task.id, category: task.category, contextDigest: condition === 'knowledge' ? ctx.digest : null, answer: out.text, error: out.error ?? null, ...g, usage: out.usage, latencyMs: out.latencyMs });
-          process.stderr.write(`${model.spec} ${condition} ${task.id} ${g.pass ? 'PASS' : 'fail'}${out.error ? ` (${out.error.slice(0, 80)})` : ''}\n`);
         }
         const rows = results.filter((r) => r.model === model.spec && r.condition === condition);
+        // Per sample, so the spread across samples is visible, not averaged away.
+        const perSample = [...new Set(rows.map((r) => r.sample))].map((n) => rows.filter((r) => r.sample === n && r.pass).length);
         summary[`${model.spec} | ${condition}`] = {
           passed: rows.filter((r) => r.pass).length,
           tasks: rows.length,
+          passedPerSample: perSample,
           meanCoverage: rows.reduce((s, r) => s + r.coverage, 0) / rows.length,
           errors: rows.filter((r) => r.error).length,
           promptTokens: rows.reduce((s, r) => s + (r.usage?.prompt_tokens ?? 0), 0),
@@ -125,7 +139,7 @@ try {
     dataset: { id: dataset.id, digest: datasetDigest, path: values.dataset },
     snapshot: { snapshotId: ingested.snapshot.snapshotId, commit: ingested.snapshot.commit, extractorVersion: ingested.snapshot.extractorVersion, files: ingested.stats.files, units: ingested.stats.units },
     phases,
-    settings: { limit: Number(values.limit), budgetChars: Number(values['budget-chars']), systemBase: SYSTEM_BASE, systemKnowledge: SYSTEM_KNOWLEDGE },
+    settings: { limit: Number(values.limit), budgetChars: Number(values['budget-chars']), samples: Number(values.samples), artifacts: artifacts.map((a) => `${a.packageName}@${a.version}:${a.packageDir}`), ranking: RANKING, systemBase: SYSTEM_BASE, systemKnowledge: SYSTEM_KNOWLEDGE },
     summary,
     retrieval,
     results,

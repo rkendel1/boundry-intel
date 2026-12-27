@@ -53,7 +53,7 @@ completeness marker. A new commit re-extracts only changed blobs; an interrupted
 text. A model can follow up during an execution: a narrower question, or up to 200 lines of a cited file at the cited
 commit. `commit` selects a historical snapshot.
 
-## 5. Knowledge acquisition is not knowledge authority — Designed
+## 5. Knowledge acquisition is not knowledge authority — Built (documented, implemented, tested: named, released); Designed (tested: passed, deployed)
 
 Ingestion *acquires* knowledge: it discovers that something is written in a repository at a commit. Discovery does not
 make it authoritative. Different claims need different evidence:
@@ -63,8 +63,24 @@ make it authoritative. Different claims need different evidence:
 | `documented` | someone claims it | a documentation section mentions it | recorded (`basis: documentation`, `mentions`) |
 | `implemented` | it is in the source | a declaration or manifest fact at the commit | recorded (`basis: implementation`/`manifest`) |
 | `tested` | its behaviour was checked | a test names it (`named`) → a test run at that commit passed (`passed`) | `named` only (`testedBy`) |
-| `released` | it shipped | the fact is present in a published artifact of a version (package tarball, release tag) | not recorded |
-| `deployed` | it actually runs | a probe or `boundry.event/1` from a running deployment reports that version | not recorded |
+| `released` | it shipped | the fact is present in a published artifact of a version (package tarball, release tag) | **built**: npm artifacts (below) |
+| `deployed` | it actually runs | a probe or `boundry.event/1` from a running deployment reports that version | not recorded (`unknown`) |
+
+**Built (ranking `boundry.authority/1`).** Every finding carries `authority: { documented, implemented, tested, released,
+deployed, contradictedBy? }`.
+
+- *Release artifacts* (`src/knowledge/artifact.mjs`, `knowledge artifact --package name@version --package-dir dir`): the
+  registry's tarball is verified against its SRI integrity before a byte is read, then each shipped file is recorded by
+  git blob id. `released.file` is `identical` (same bytes as the commit), `changed` (shipped, but the repository moved
+  on), `compiled` (source not shipped; a shipped code file of the same name names the symbol), `absent`, or `unknown`
+  (no ingested artifact covers the path). A package manifest reports whether the version it declares is published
+  (`version-published` / `version-not-ingested`) and what the newest ingested artifact ships at its top level.
+- *Version claims*: documentation sections record `package` + version pairs on a line (extractor `boundry.extract/2`);
+  each line is checked against the manifest of the same snapshot. A line contradicts only if none of its versions is
+  the manifest's. A section whose every claim contradicts is multiplied by 0.35; every contradiction relevant to a
+  returned manifest is stated in `limitations` even when demotion keeps the document out of the findings.
+- *Version and release questions* multiply package manifests by 1.6.
+- Measured (dev set tuned, frozen set measured once): see the backlog's BI-04 entry for the numbers.
 
 1. **Separate fields, never one score.** `unknown` (not looked for) and `no` (looked for, absent) are different.
 2. **Ranking prefers the authority the question asks for.** Version, "current" and API questions prefer `implemented`

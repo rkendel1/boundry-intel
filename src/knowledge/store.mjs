@@ -6,6 +6,13 @@
  * | `knowledge_snapshots`  | (repository, commit)                      | that a commit was ingested completely, by which extractor |
  * | `knowledge_files`      | (snapshot, path)                          | the path → blob map of that commit (indexable files only) |
  * | `knowledge_units`      | (repository, path, blob, extractor, n)    | located, extracted statements about one blob              |
+ * | `knowledge_artifacts`  | (registry, package, version)              | a published release: integrity, where it maps in the repo |
+ * | `knowledge_artifact_files` | (artifact, path)                      | each shipped file's git-style blob id and identifiers     |
+ *
+ * **Release is evidence of its own kind.** A repository commit says what is implemented; a published artifact says what
+ * shipped. Artifact files are recorded by blob id (the same id git gives the same bytes), so "this file shipped in
+ * version V exactly as it is in this commit" is a comparison of two ids, not an inference. No artifact content is
+ * stored; for code files, the bounded set of identifiers it names is kept, as for repository files.
  *
  * **Git stays the authority for content.** A unit names its blob and line range; its signature and summary are short,
  * bounded derivations; excerpts are read from the git object when asked for. A snapshot is written last, after every
@@ -18,7 +25,13 @@
 import { field } from '@feltdb/core';
 import { digestOf } from '@appport/protocol';
 
-export const KNOWLEDGE_COLLECTIONS = Object.freeze({ snapshots: 'knowledge_snapshots', files: 'knowledge_files', units: 'knowledge_units' });
+export const KNOWLEDGE_COLLECTIONS = Object.freeze({
+  snapshots: 'knowledge_snapshots',
+  files: 'knowledge_files',
+  units: 'knowledge_units',
+  artifacts: 'knowledge_artifacts',
+  artifactFiles: 'knowledge_artifact_files',
+});
 
 const optional = (make) => make({ required: false, nullable: true });
 const required = (make) => make({ required: true });
@@ -80,6 +93,37 @@ export const KNOWLEDGE_COLLECTION_SPEC = Object.freeze({
       { name: 'units_by_repository', fields: ['repositoryId'] },
     ],
   },
+  [KNOWLEDGE_COLLECTIONS.artifacts]: {
+    fields: {
+      artifactId: required(field.string),
+      registry: required(field.string),
+      packageName: required(field.string),
+      version: required(field.string),
+      integrity: required(field.string),
+      tarball: required(field.string),
+      publishedAt: optional(field.string),
+      repositoryId: required(field.string),
+      packageDir: required(field.string),
+      fileCount: required(field.integer),
+      fetchedAt: required(field.string),
+      fetchedBy: required(field.string),
+    },
+    unique: [['artifactId']],
+    indexes: [
+      { name: 'artifacts_by_id', fields: ['artifactId'] },
+      { name: 'artifacts_by_repository', fields: ['repositoryId'] },
+    ],
+  },
+  [KNOWLEDGE_COLLECTIONS.artifactFiles]: {
+    fields: {
+      artifactId: required(field.string),
+      path: required(field.string),
+      blob: required(field.string),
+      size: required(field.integer),
+      identifiers: optional(field.json),
+    },
+    indexes: [{ name: 'artifact_files_by_artifact', fields: ['artifactId'] }],
+  },
 });
 
 const PAGE = 1000;
@@ -94,6 +138,10 @@ export const fileKeyOf = (repositoryId, path, blob, extractorVersion) => `kf_${h
 const snapshotKey = (snapshotId) => `ks_${hex([snapshotId])}`;
 const fileRecordKey = (snapshotId, path) => `kp_${hex([snapshotId, path])}`;
 const unitKey = (fileKey, ordinal) => `ku_${hex([fileKey, ordinal])}`;
+const artifactKey = (artifactId) => `ka_${hex([artifactId])}`;
+const artifactFileKey = (artifactId, path) => `kaf_${hex([artifactId, path])}`;
+/** `npm:<package>@<version>`. */
+export const artifactIdOf = (registry, packageName, version) => `${registry}:${packageName}@${version}`;
 
 async function findAll(db, collection, where, max = 200_000) {
   const conditions = Object.entries(where).map(([name, eq]) => ({ field: name, eq }));
@@ -142,6 +190,7 @@ export class KnowledgeStore {
         const attributes = {};
         if (u.facts) attributes.facts = u.facts;
         if (u.mentions?.length) attributes.mentions = u.mentions;
+        if (u.versionClaims?.length) attributes.versionClaims = u.versionClaims;
         if (u.kind === 'file' && identifiers?.length) attributes.identifiers = identifiers;
         c.insert(
           {
@@ -187,6 +236,34 @@ export class KnowledgeStore {
 
   async filesOf(snapshotId) {
     return (await findAll(this.#db, KNOWLEDGE_COLLECTIONS.files, { snapshotId })).map(strip).sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  async getArtifact(artifactId) {
+    const r = await this.#db.collection(KNOWLEDGE_COLLECTIONS.artifacts).get(artifactKey(artifactId));
+    return r ? strip(r) : null;
+  }
+
+  /** Files first, the artifact record last: as with snapshots, the record's existence is the completeness marker. */
+  async putArtifact(artifact, files) {
+    for (let i = 0; i < files.length; i += 500) {
+      await this.#db.transaction(async (tx) => {
+        const c = tx.collection(KNOWLEDGE_COLLECTIONS.artifactFiles);
+        for (const f of files.slice(i, i + 500)) c.set(artifactFileKey(artifact.artifactId, f.path), { artifactId: artifact.artifactId, ...f });
+      });
+    }
+    await this.#db.transaction(async (tx) => {
+      tx.collection(KNOWLEDGE_COLLECTIONS.artifacts).insert(artifact, artifactKey(artifact.artifactId), { requireAbsent: true });
+    });
+  }
+
+  /** Every complete artifact, optionally of one repository, newest publication first. */
+  async listArtifacts({ repositoryId } = {}) {
+    const rows = await findAll(this.#db, KNOWLEDGE_COLLECTIONS.artifacts, repositoryId ? { repositoryId } : {}, 10_000);
+    return rows.map(strip).sort((a, b) => ((a.publishedAt ?? '') < (b.publishedAt ?? '') ? 1 : (a.publishedAt ?? '') > (b.publishedAt ?? '') ? -1 : a.artifactId < b.artifactId ? -1 : 1));
+  }
+
+  async artifactFiles(artifactId) {
+    return (await findAll(this.#db, KNOWLEDGE_COLLECTIONS.artifactFiles, { artifactId })).map(strip);
   }
 
   /** Every unit that belongs to a snapshot: the units of exactly the (path, blob) pairs its file map names. */

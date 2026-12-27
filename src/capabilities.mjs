@@ -189,10 +189,10 @@ function knowledgeCapabilities(knowledge, read) {
   return [
     read(
       'intel.knowledge.snapshots',
-      'Repository snapshots ingested into Boundry knowledge: repository, commit, commit time, whether each is current (newest ingested) or historical, extractor version, file and unit counts, and when it was ingested.',
+      'Repository snapshots ingested into Boundry knowledge (repository, commit, commit time, current or historical, extractor version, counts, when ingested), and the release artifacts ingested as evidence of what shipped (package, version, publication time, verified integrity).',
       obj({ repository }),
-      obj({ snapshots: { type: 'array', items: open } }, ['snapshots']),
-      async (args) => ({ snapshots: (await knowledge.snapshots(args)).map(({ filesDigest, ingestedBy, ...s }) => s) }),
+      obj({ snapshots: { type: 'array', items: open }, artifacts: { type: 'array', items: open } }, ['snapshots', 'artifacts']),
+      async (args) => ({ snapshots: (await knowledge.snapshots(args)).map(({ filesDigest, ingestedBy, ...s }) => s), artifacts: await knowledge.artifacts(args) }),
     ),
     read(
       'intel.knowledge.context',
