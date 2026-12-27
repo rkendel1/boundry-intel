@@ -251,6 +251,21 @@ The `intel` CLI (`npm run intel -- status`) is a client of the AppPort endpoint.
 read-only `BOUNDRY_INTEL_READER_TOKEN`, plus a `Boundry-Operator` name. No capability writes, and none accepts a query or
 a collection name. How to connect, read, export and diagnose: [`docs/operator-guide.md`](docs/operator-guide.md).
 
+## Boundry knowledge
+
+`src/knowledge/` makes Boundry Intel the home of Boundry's understanding of its own repositories: a commit is ingested
+from git into three collections of the same application contract (`knowledge_snapshots`, `knowledge_files`,
+`knowledge_units`; contract version 2, evolved from 1 by `prepare`), and questions are answered as `boundry.context/1`
+(`schema/boundry-context-1.schema.json`) through the read capabilities `intel.knowledge.context`,
+`intel.knowledge.snapshots` and `intel.knowledge.source`, which are also MCP tools. Git stays the authority for
+content: units are located statements keyed by blob, excerpts are read from git at answer time, and the BM25 index is
+an in-process projection. No model is called. `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` names local git mirrors for excerpts
+(`config/knowledge-sources.example.json`); `npm run knowledge -- ingest|sync|snapshots|context` works offline.
+
+Design and training spec: [`docs/intelligence/`](docs/intelligence/README.md). Benchmark method:
+[`bench/README.md`](bench/README.md). Evaluation sets, results, training data, the audit and the backlog describe private
+repositories and live in the private repository `rkendel1/boundry-knowledge`.
+
 ## Development
 
 ```bash
@@ -258,7 +273,7 @@ npm ci
 npm test        # node --test on a real local FeltDB (temporary directory, enforced contract); no network
 ```
 
-85 tests, all passing, none skipped. `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest They cover identity and idempotency, conflict on re-assertion, revision with
+100 tests, all passing, none skipped (`test/knowledge.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest They cover identity and idempotency, conflict on re-assertion, revision with
 history, provenance preservation, dangling and reflexive relationships, durability across reopen, the FeltDB contract
 refusing a second contract and an undeclared collection, every projection and journey, validator negatives for every
 kind, schema/validator agreement for both contracts, publisher issue/authenticate/revoke and the refusals around

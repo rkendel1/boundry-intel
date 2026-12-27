@@ -6,3 +6,8 @@ node_modules/
 .feltdb/
 .knowledge/
 bench/runs/*.tmp
+# Full bench run records and generated training data can quote private repositories' source.
+# This repository is public: keep them out; commit only scores-only summaries and dataset manifests.
+bench/runs/*.json
+!bench/runs/*.summary.json
+bench/training/*.jsonl
