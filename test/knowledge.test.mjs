@@ -251,6 +251,15 @@ test('context answers are ranked, located, evidence-classified, excerpted from g
     }
     assert.equal(contextSchema.validate({ ...ctx, findings: [{ ...ctx.findings[0], basis: 'rumour' }] }).ok, false, 'the schema refuses an unknown basis');
 
+    // The budget keeps findings before excerpts: a budget that fits every finding without excerpts returns every finding.
+    const roomy = await reader.context({ question: 'store ledger', repository: 'kit', limit: 6, budgetChars: 60_000 });
+    const leanTotal = roomy.findings.reduce((n, f) => n + JSON.stringify({ ...f, excerpt: null }).length, 0);
+    const tight = await reader.context({ question: 'store ledger', repository: 'kit', limit: 6, budgetChars: leanTotal + 10 });
+    assert.deepEqual(tight.findings.map((f) => f.id), roomy.findings.map((f) => f.id), 'no finding is dropped to make room for an excerpt');
+    assert.ok(tight.findings.some((f) => f.excerpt === null), 'excerpts give way instead');
+    assert.equal(tight.budget.omitted, 0);
+    assert.ok(tight.budget.used <= tight.budget.chars);
+
     // Rendering is provider-neutral text that keeps every citation.
     const text = renderContext(ctx);
     assert.match(text, /src\/store\.mjs:4-9/);

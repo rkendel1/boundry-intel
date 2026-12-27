@@ -303,31 +303,31 @@ export class KnowledgeReader {
     }
     for (const [d, blobs] of byDir) await this.#texts(d, blobs);
 
-    const findings = [];
+    // The budget keeps findings before excerpts. Pass 1 chooses findings in rank order without excerpts (location,
+    // evidence, authority) while they fit; pass 2 adds excerpts in rank order while they fit. A finding is omitted only
+    // when even its excerpt-free form no longer fits; `omitted` counts those, within `limit`.
+    const chosen = [];
     const perFile = new Map();
     let used = 0;
     let omitted = 0;
     const top = pooled[0]?.score ?? 0;
     for (const h of pooled) {
-      if (findings.length >= limit) break;
+      if (chosen.length + omitted >= limit) break;
       if (h.score < top * 0.15) break;
       const fk = `${h.snapshot.snapshotId}\u0000${h.u.path}`;
       if ((perFile.get(fk) ?? 0) >= 3) continue;
       const finding = await this.#finding(h, maxExcerptLines);
-      const size = JSON.stringify(finding).length;
-      if (used + size > budgetChars) {
-        // Over budget with an excerpt: keep the location and evidence, drop the excerpt. Still over: omit it.
-        const lean = { ...finding, excerpt: null };
-        const leanSize = JSON.stringify(lean).length;
-        if (used + leanSize > budgetChars) { omitted += 1; continue; }
-        findings.push(lean);
-        used += leanSize;
-      } else {
-        findings.push(finding);
-        used += size;
-      }
+      const lean = { ...finding, excerpt: null };
+      const leanSize = JSON.stringify(lean).length;
+      if (used + leanSize > budgetChars) { omitted += 1; continue; }
+      chosen.push({ lean, full: finding, extra: JSON.stringify(finding).length - leanSize });
+      used += leanSize;
       perFile.set(fk, (perFile.get(fk) ?? 0) + 1);
     }
+    const findings = chosen.map((c) => {
+      if (c.full.excerpt && used + c.extra <= budgetChars) { used += c.extra; return c.full; }
+      return c.lean;
+    });
     if (findings.length === 0) limitations.unshift('No unit in the selected snapshots matches the question\'s terms.');
     // Conflicts are reported, never resolved silently: every documentation claim in the snapshot that contradicts a
     // manifest among the findings, or that is itself a finding, whether or not demotion kept the document in the list.
