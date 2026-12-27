@@ -14,7 +14,7 @@
  * section, which identifiers it mentions that this snapshot implements and which it does not (`evidence.mentions`).
  * `score` is retrieval relevance only, not confidence in truth.
  */
-import { readBlob } from './git.mjs';
+import { BlobReader } from './git.mjs';
 
 export const CONTEXT_SCHEMA = 'boundry.context/1';
 export const RANKING = 'bm25(k1=1.2,b=0.75)/boundry.tokenize/1';
@@ -71,7 +71,7 @@ function buildIndex(units, files) {
     const terms = termsOf(u);
     const tf = new Map();
     for (const t of terms) tf.set(t, (tf.get(t) ?? 0) + 1);
-    return { u, tf, len: terms.length };
+    return { u, tf, len: terms.length, factsText: u.attributes?.facts ? JSON.stringify(u.attributes.facts) : '' };
   });
   const df = new Map();
   for (const d of docs) for (const t of d.tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
@@ -106,7 +106,7 @@ export function identifiersInQuestion(question) {
 /**
  * Exact identifiers. For each code identifier a question names that this snapshot knows, a unit unrelated to it is
  * multiplied by UNRELATED_WEIGHT (once per such identifier). Related means: named it, in a file that names it, a
- * section that mentions it, or a signature that contains it. A unit named exactly that gains EXACT_NAME_BONUS.
+ * section that mentions it, a signature that contains it, or manifest facts that name it (a dependency). A unit named exactly that gains EXACT_NAME_BONUS.
  */
 const EXACT_NAME_BONUS = 8;
 const UNRELATED_WEIGHT = 0.4;
@@ -124,7 +124,7 @@ function bm25(index, query) {
     let weight = 1;
     for (const id of known) if (d.u.kind !== 'file' && d.u.name === id) s += EXACT_NAME_BONUS;
     for (const id of exact) {
-      const related = d.u.name === id || index.filesNaming.get(id)?.has(d.u.path) || d.u.attributes?.mentions?.includes(id) || d.u.signature.includes(id);
+      const related = d.u.name === id || index.filesNaming.get(id)?.has(d.u.path) || d.u.attributes?.mentions?.includes(id) || d.u.signature.includes(id) || d.factsText.includes(id);
       if (!related) weight *= UNRELATED_WEIGHT;
     }
     for (const t of q) {
@@ -150,6 +150,8 @@ export class KnowledgeReader {
   #store;
   #sourceDir;
   #cache = new Map();
+  #blobs = new Map();
+  #readers = new Map();
 
   /**
    * @param {import('./store.mjs').KnowledgeStore} store
@@ -191,10 +193,27 @@ export class KnowledgeReader {
     return index;
   }
 
+  /**
+   * Blob texts by id through one long-lived `git cat-file --batch` per repository (`BlobReader`), with a small bounded
+   * cache. A blob id names its content, so a cached text can never be stale.
+   */
+  async #texts(dir, blobs) {
+    const missing = [...new Set(blobs)].filter((b) => !this.#blobs.has(`${dir}\u0000${b}`));
+    if (missing.length) {
+      const reader = this.#readers.get(dir) ?? this.#readers.set(dir, new BlobReader(dir)).get(dir);
+      const read = await Promise.all(missing.map((b) => reader.read(b).catch(() => null)));
+      for (const [i, b] of missing.entries()) {
+        this.#blobs.set(`${dir}\u0000${b}`, read[i]);
+        if (this.#blobs.size > 256) this.#blobs.delete(this.#blobs.keys().next().value);
+      }
+    }
+    return new Map(blobs.map((b) => [b, this.#blobs.get(`${dir}\u0000${b}`) ?? null]));
+  }
+
   async #excerpt(snapshot, unit, maxLines) {
     const dir = this.#sourceDir(snapshot.repositoryId);
     if (!dir || maxLines <= 0) return null;
-    const text = await readBlob(dir, unit.blob).catch(() => null);
+    const text = (await this.#texts(dir, [unit.blob])).get(unit.blob);
     if (text === null) return null;
     const lines = text.split(/\r?\n/);
     const end = Math.min(unit.lineEnd, unit.lineStart + maxLines - 1, lines.length);
@@ -221,6 +240,14 @@ export class KnowledgeReader {
       for (const h of hits) if (!kinds || kinds.includes(h.u.kind)) pooled.push({ ...h, snapshot, index });
     }
     pooled.sort((a, b) => b.score - a.score);
+
+    // Read the blobs of every finding that can be returned in one batch per repository, before composing.
+    const byDir = new Map();
+    for (const h of pooled.slice(0, limit * 4)) {
+      const d = this.#sourceDir(h.snapshot.repositoryId);
+      if (d && maxExcerptLines > 0) (byDir.get(d) ?? byDir.set(d, []).get(d)).push(h.u.blob);
+    }
+    for (const [d, blobs] of byDir) await this.#texts(d, blobs);
 
     const findings = [];
     const perFile = new Map();
@@ -301,6 +328,12 @@ export class KnowledgeReader {
     };
   }
 
+  /** Ends the git processes this reader started. */
+  close() {
+    for (const r of this.#readers.values()) r.close();
+    this.#readers.clear();
+  }
+
   /** A bounded read of one file at one snapshot, for follow-up questions. The path must be in the snapshot. */
   async source({ repository, commit, path, startLine = 1, endLine }) {
     const [snapshot] = await this.resolve({ repository, commit });
@@ -309,7 +342,7 @@ export class KnowledgeReader {
     const file = index.files.find((f) => f.path === path);
     if (!file) return null;
     const dir = this.#sourceDir(snapshot.repositoryId);
-    const text = dir ? await readBlob(dir, file.blob).catch(() => null) : null;
+    const text = dir ? (await this.#texts(dir, [file.blob])).get(file.blob) : null;
     const base = { repositoryId: snapshot.repositoryId, commit: snapshot.commit, path, blob: file.blob, snapshot: snapshotView(snapshot) };
     if (text === null) return { ...base, available: false, reason: 'no source checkout is configured for this repository', lines: null };
     const lines = text.split(/\r?\n/);

@@ -78,3 +78,76 @@ export function readBlobs(dir, blobs) {
 export async function readBlob(dir, blob) {
   return (await readBlobs(dir, [blob])).get(blob) ?? null;
 }
+
+/**
+ * A long-lived `git cat-file --batch` for one repository: one process, many reads. Spawning a process per read is slow
+ * from a Node process with a large heap, and a reader serves many questions. Requests are answered in order. The
+ * process keeps Node alive only while a read is outstanding, so an idle reader never holds a process open; `close()`
+ * ends it.
+ */
+export class BlobReader {
+  #dir;
+  #child = null;
+  #buffer = Buffer.alloc(0);
+  #queue = [];
+  #chain = Promise.resolve();
+
+  constructor(dir) {
+    this.#dir = dir;
+  }
+
+  #start() {
+    const child = spawn('git', ['-C', this.#dir, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    child.stdout.on('data', (chunk) => { this.#buffer = Buffer.concat([this.#buffer, chunk]); this.#drain(); });
+    const fail = (error) => { for (const w of this.#queue.splice(0)) w.reject(error); this.#child = null; };
+    child.on('error', fail);
+    child.on('exit', () => fail(new Error('git cat-file exited')));
+    this.#child = child;
+    this.#hold(false);
+  }
+
+  /** Reference the process (and its pipes) only while a read is outstanding. */
+  #hold(on) {
+    const c = this.#child;
+    if (!c) return;
+    for (const h of [c, c.stdout, c.stdin]) (on ? h.ref : h.unref)?.call(h);
+  }
+
+  #drain() {
+    while (this.#queue.length) {
+      const nl = this.#buffer.indexOf(10);
+      if (nl < 0) return;
+      const header = this.#buffer.subarray(0, nl).toString('utf8');
+      if (header.endsWith(' missing')) {
+        this.#buffer = this.#buffer.subarray(nl + 1);
+        this.#queue.shift().resolve(null);
+        if (this.#queue.length === 0) this.#hold(false);
+        continue;
+      }
+      const size = Number(header.split(' ')[2]);
+      if (this.#buffer.length < nl + 1 + size + 1) return;
+      const text = this.#buffer.subarray(nl + 1, nl + 1 + size).toString('utf8');
+      this.#buffer = this.#buffer.subarray(nl + 1 + size + 1);
+      this.#queue.shift().resolve(text);
+    }
+    if (this.#queue.length === 0) this.#hold(false);
+  }
+
+  /** Text of one blob, or null when the repository does not hold it. */
+  read(blob) {
+    if (!/^[0-9a-f]{40,64}$/.test(blob)) return Promise.resolve(null);
+    const next = this.#chain.then(() => new Promise((resolve, reject) => {
+      if (!this.#child) this.#start();
+      this.#queue.push({ resolve, reject });
+      this.#hold(true);
+      this.#child.stdin.write(`${blob}\n`);
+    }));
+    this.#chain = next.catch(() => {});
+    return next;
+  }
+
+  close() {
+    this.#child?.stdin.end();
+    this.#child = null;
+  }
+}
