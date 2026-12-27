@@ -19,6 +19,7 @@
  *    every grade, usage and latency. Scores can be recomputed from the record; nothing is summarised away.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -58,6 +59,8 @@ if (problems.length) {
 phase('verify-dataset');
 const { base: SYSTEM_BASE, knowledge: SYSTEM_KNOWLEDGE } = systemPrompts(dataset.repository, values.subject);
 const dir = await mkdtemp(join(tmpdir(), 'boundry-bench-'));
+// An interrupted run (Ctrl-C, a kill) must not leave its temporary store behind.
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { rmSync(dir, { recursive: true, force: true }); process.exit(130); });
 const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel', path: dir, access: 'shared' });
 try {
   await prepare(db);
