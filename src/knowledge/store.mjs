@@ -228,10 +228,15 @@ export class KnowledgeStore {
     });
   }
 
-  /** Every complete snapshot, optionally of one repository, newest commit first. */
+  /**
+   * Every complete snapshot, optionally of one repository, newest commit first. Commit times can tie (commits made in
+   * the same second); then the later ingestion comes first, and only then the snapshot id, so "current" never depends on
+   * a hash. Ancestry is not consulted: a tie between unrelated commits is decided by ingestion order.
+   */
   async listSnapshots({ repositoryId } = {}) {
     const rows = await findAll(this.#db, KNOWLEDGE_COLLECTIONS.snapshots, repositoryId ? { repositoryId } : {}, 10_000);
-    return rows.map(strip).sort((a, b) => (a.committedAt < b.committedAt ? 1 : a.committedAt > b.committedAt ? -1 : a.snapshotId < b.snapshotId ? -1 : 1));
+    const desc = (x, y) => (x < y ? 1 : x > y ? -1 : 0);
+    return rows.map(strip).sort((a, b) => desc(a.committedAt, b.committedAt) || desc(a.ingestedAt, b.ingestedAt) || (a.snapshotId < b.snapshotId ? -1 : 1));
   }
 
   async filesOf(snapshotId) {

@@ -24,6 +24,8 @@ import { verifyArtifacts } from '../bench/lib.mjs';
 const REPO = { owner: 'boundry-fixtures', name: 'kitrepo' };
 const REGISTRY = 'https://registry.example';
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).trim();
+/** A commit at a fixed time, so commit order never depends on the wall clock. */
+const commitAt = (dir, date, ...a) => execFileSync('git', ['-C', dir, 'commit', '-q', ...a], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
 
 const STORE = '/** Opens a ledger store at a path. */\nexport function openStore(path) {\n  return { path };\n}\n';
 const KIT_README = '# Kit\n\n## Usage\n\nCall `openStore`.\n';
@@ -92,10 +94,10 @@ async function fixture() {
   await writeFile(join(dir, 'packages', 'kit', 'src', 'store.mjs'), STORE);
   await writeFile(join(dir, 'docs', 'STATUS.md'), STATUS);
   git(dir, 'add', '-A');
-  git(dir, 'commit', '-q', '-m', 'release 2.0.0');
+  commitAt(dir, '2026-12-01T00:00:00Z', '-m', 'release 2.0.0');
   const v1 = git(dir, 'rev-parse', 'HEAD');
   await writeFile(join(dir, 'packages', 'kit', 'package.json'), pkg('2.1.0'));
-  git(dir, 'commit', '-q', '-am', 'bump to 2.1.0 (unpublished)');
+  commitAt(dir, '2026-12-02T00:00:00Z', '-am', 'bump to 2.1.0 (unpublished)');
   const v2 = git(dir, 'rev-parse', 'HEAD');
   const dbDir = await mkdtemp(join(tmpdir(), 'authority-db-'));
   const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel', path: dbDir, access: 'shared' });
@@ -228,4 +230,35 @@ test('the benchmark verifies a task\'s release evidence against the integrity-ch
   assert.deepEqual(problems, ['wrong: @fixture/kit@2.0.0 does not ship catalog.json']);
   const tampered = registry({ tamper: true });
   await assert.rejects(verifyArtifacts(dataset, { fetch: tampered.fetch }), /integrity mismatch/);
+});
+
+test('snapshots whose commits have the same time: the later ingestion is current, never a hash order', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'authority-tie-'));
+  const dbDir = await mkdtemp(join(tmpdir(), 'authority-db-'));
+  const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel', path: dbDir, access: 'shared' });
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 'f@example.invalid');
+    git(dir, 'config', 'user.name', 'F');
+    const commits = [];
+    for (const n of [1, 2, 3, 4]) {
+      await writeFile(join(dir, 'a.md'), `# A\n\n${n}\n`);
+      git(dir, 'add', '-A');
+      commitAt(dir, '2026-12-01T00:00:00Z', '-m', `same second ${n}`);
+      commits.push(git(dir, 'rev-parse', 'HEAD'));
+    }
+    await prepare(db);
+    let t = Date.parse('2026-12-27T00:00:00Z');
+    const store = new KnowledgeStore(db, { now: () => new Date((t += 1000)) });
+    const reader = new KnowledgeReader(store);
+    for (const c of commits) {
+      await ingestRepository(store, { dir, repository: REPO, rev: c, ref: 'main' });
+      const current = (await reader.snapshots()).filter((s) => s.status === 'current');
+      assert.deepEqual(current.map((s) => s.commit), [c], 'the snapshot ingested last is current');
+    }
+  } finally {
+    await db.close();
+    await rm(dbDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
+  }
 });

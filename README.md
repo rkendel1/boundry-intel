@@ -275,7 +275,7 @@ npm ci
 npm test        # node --test on a real local FeltDB (temporary directory, enforced contract); no network
 ```
 
-106 tests, all passing, none skipped (`test/knowledge.test.mjs`, `test/authority.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge, release evidence and authority, and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest cover identity and idempotency, conflict on re-assertion, revision with
+107 tests, all passing, none skipped (`test/knowledge.test.mjs`, `test/authority.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge, release evidence and authority, and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest cover identity and idempotency, conflict on re-assertion, revision with
 history, provenance preservation, dangling and reflexive relationships, durability across reopen, the FeltDB contract
 refusing a second contract and an undeclared collection, every projection and journey, validator negatives for every
 kind, schema/validator agreement for both contracts, publisher issue/authenticate/revoke and the refusals around
