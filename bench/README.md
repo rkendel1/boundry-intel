@@ -28,8 +28,14 @@ node bench/training/generate.mjs --source <checkout> --owner <owner> --name <rep
 6. **Record** (`boundry.bench-run/1`): dataset digest, snapshot, prompts' context digests, every answer and grade,
    usage, latency, phase timings. Scores can be recomputed and new metrics added without calling a model again.
 
-Evaluation set format (`boundry.eval-set/1`): `repository`, pinned `commit`, `"frozen": true`, and tasks of `id`,
-`category`, `question`, `expect` (groups of alternative regexes), `forbid`, `verify` (path + exact string).
+Evaluation set format (`boundry.eval-set/1`): `repository`, pinned `commit`, `"frozen": true|false`, and tasks of `id`,
+`category`, `question`, `expect` (groups of alternative regexes), `forbid`, `verify` (path + exact string at the commit,
+or `{ "path": "*", "includes": s, "absent": true }`: s occurs nowhere in the commit — for hallucination tasks), and
+optionally `verifyArtifact` (`{ package, version, path, present }`, checked against the integrity-verified tarball).
+
+Options: `--artifacts name@version:packageDir,…` ingests release artifacts as evidence for the knowledge condition;
+`--samples n` asks each question n times and reports passes per sample (`passedPerSample`), so spread is visible. Both
+are recorded in the run's settings. Tune retrieval only against unfrozen (development) sets.
 
 Before claiming anything about model quality: several tasks per product, ≥ 3 samples per task and condition, and tasks
 that measure hallucination (the right answer is "not in this snapshot" or "unreleased"), not only abstention. Claude

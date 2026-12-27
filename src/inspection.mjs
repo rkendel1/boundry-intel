@@ -104,6 +104,26 @@ export const DATASETS = Object.freeze({
     sensitivity: 'Derived from repository source: identifiers, short summaries and manifest facts of the ingested repositories. A unit of a private repository is as private as that repository.',
     readVia: ['intel.knowledge.context'],
   },
+  [KNOWLEDGE_COLLECTIONS.artifacts]: {
+    title: 'Release artifacts',
+    description: 'Published package versions ingested as release evidence: registry, package, version, verified integrity, publication time, and where the package lives in its repository.',
+    classification: 'normalized-record',
+    timeField: 'fetchedAt',
+    provenanceFields: ['registry', 'packageName', 'version', 'integrity', 'tarball', 'publishedAt', 'fetchedAt', 'fetchedBy'],
+    retention: 'Kept indefinitely: a published version does not change.',
+    sensitivity: 'Facts about published packages. No content.',
+    readVia: ['intel.knowledge.snapshots', 'intel.knowledge.context'],
+  },
+  [KNOWLEDGE_COLLECTIONS.artifactFiles]: {
+    title: 'Release artifact files',
+    description: 'Each file a published version shipped, by git-style blob id, with the identifiers of code files: what makes "shipped exactly as at this commit" a comparison of ids.',
+    classification: 'derived-record',
+    timeField: null,
+    provenanceFields: ['artifactId', 'path', 'blob'],
+    retention: 'Kept indefinitely, with its artifact.',
+    sensitivity: 'Paths, blob ids and identifiers of published files. No content.',
+    readVia: ['intel.knowledge.context'],
+  },
 });
 
 /** A caller's mistake, as opposed to a storage failure. The capability layer turns it into `INVALID_INPUT`. */

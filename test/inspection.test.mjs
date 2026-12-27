@@ -110,6 +110,8 @@ test('an empty service says it is empty, not broken', async () => {
       ['knowledge_snapshots', 0, null, null],
       ['knowledge_files', 0, null, null],
       ['knowledge_units', 0, null, null],
+      ['knowledge_artifacts', 0, null, null],
+      ['knowledge_artifact_files', 0, null, null],
     ]);
     assert.deepEqual((await s.out('intel.events.list')).events, []);
     assert.equal((await s.out('intel.events.list')).nextCursor, null);
@@ -130,7 +132,7 @@ test('datasets are described from the one application contract, with true counts
     const { datasets, application } = await s.out('intel.datasets.list');
     assert.equal(application.name, 'boundry-intel');
     const byName = Object.fromEntries(datasets.map((d) => [d.name, d]));
-    assert.deepEqual(Object.keys(byName).sort(), ['intel_events', 'intel_publishers', 'knowledge_files', 'knowledge_snapshots', 'knowledge_units', 'registry_records', 'registry_revisions']);
+    assert.deepEqual(Object.keys(byName).sort(), ['intel_events', 'intel_publishers', 'knowledge_artifact_files', 'knowledge_artifacts', 'knowledge_files', 'knowledge_snapshots', 'knowledge_units', 'registry_records', 'registry_revisions']);
     assert.equal(byName.knowledge_units.count, 0, 'knowledge collections are described and counted like the rest');
     assert.equal(byName.knowledge_units.earliest, null, 'a collection without a time field has no time range');
 
@@ -533,7 +535,7 @@ test('the CLI runs each command against the service and refuses to run without a
     assert.equal((await cli(['status'])).json().collections[0].count, 1);
     assert.equal((await cli(['events', '--product', 'feltdb', '--limit', '1'])).json().events[0].eventId, 'evt_00000001');
     assert.equal((await cli(['event', 'feltdb', 'evt_00000001'])).json().provenance.integrity.matches, true);
-    assert.equal((await cli(['datasets'])).json().datasets.length, 7);
+    assert.equal((await cli(['datasets'])).json().datasets.length, 9);
     assert.equal((await cli(['publishers'])).json().publishers.length, 1);
     assert.ok(Array.isArray((await cli(['diagnose'])).json().findings));
     assert.equal((await cli(['export', 'events'])).json().count, 1);

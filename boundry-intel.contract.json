@@ -149,6 +149,118 @@
       ]
     },
     {
+      "name": "knowledge_artifact_files",
+      "fields": [
+        {
+          "name": "artifactId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "blob",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "identifiers",
+          "type": "json",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "name": "knowledge_artifacts",
+      "fields": [
+        {
+          "name": "artifactId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "fetchedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "fetchedBy",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "fileCount",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "integrity",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "packageDir",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "packageName",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "publishedAt",
+          "type": "string",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "registry",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "repositoryId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "tarball",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
       "name": "knowledge_files",
       "fields": [
         {
@@ -601,6 +713,42 @@
       "sparse": false
     },
     {
+      "name": "artifact_files_by_artifact",
+      "collection": "knowledge_artifact_files",
+      "fields": [
+        "artifactId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "artifacts_by_id",
+      "collection": "knowledge_artifacts",
+      "fields": [
+        "artifactId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "artifacts_by_repository",
+      "collection": "knowledge_artifacts",
+      "fields": [
+        "repositoryId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "knowledge_artifacts_artifactId_unique",
+      "collection": "knowledge_artifacts",
+      "fields": [
+        "artifactId"
+      ],
+      "unique": true,
+      "sparse": false
+    },
+    {
       "name": "files_by_snapshot",
       "collection": "knowledge_files",
       "fields": [
@@ -761,6 +909,16 @@
     {
       "name": "knowledge_units-service-only",
       "resource": "knowledge_units",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_artifacts-service-only",
+      "resource": "knowledge_artifacts",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_artifact_files-service-only",
+      "resource": "knowledge_artifact_files",
       "capabilities": []
     }
   ]

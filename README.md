@@ -259,8 +259,10 @@ from git into three collections of the same application contract (`knowledge_sna
 (`schema/boundry-context-1.schema.json`) through the read capabilities `intel.knowledge.context`,
 `intel.knowledge.snapshots` and `intel.knowledge.source`, which are also MCP tools. Git stays the authority for
 content: units are located statements keyed by blob, excerpts are read from git at answer time, and the BM25 index is
-an in-process projection. No model is called. `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` names local git mirrors for excerpts
-(`config/knowledge-sources.example.json`); `npm run knowledge -- ingest|sync|snapshots|context` works offline.
+an in-process projection. Published npm versions can be ingested as release evidence (`knowledge artifact`, integrity
+verified), and every finding carries separate authority fields — documented, implemented, tested, released, deployed —
+with documentation that contradicts the manifest demoted and reported. No model is called. `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` names local git mirrors for excerpts
+(`config/knowledge-sources.example.json`); `npm run knowledge -- ingest|sync|snapshots|context` works offline; `artifact` reads the npm registry.
 
 Design and training spec: [`docs/intelligence/`](docs/intelligence/README.md). Benchmark method:
 [`bench/README.md`](bench/README.md). Evaluation sets, results, training data, the audit and the backlog describe private
@@ -273,7 +275,7 @@ npm ci
 npm test        # node --test on a real local FeltDB (temporary directory, enforced contract); no network
 ```
 
-101 tests, all passing, none skipped (`test/knowledge.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest cover identity and idempotency, conflict on re-assertion, revision with
+107 tests, all passing, none skipped (`test/knowledge.test.mjs`, `test/authority.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge, release evidence and authority, and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest cover identity and idempotency, conflict on re-assertion, revision with
 history, provenance preservation, dangling and reflexive relationships, durability across reopen, the FeltDB contract
 refusing a second contract and an undeclared collection, every projection and journey, validator negatives for every
 kind, schema/validator agreement for both contracts, publisher issue/authenticate/revoke and the refusals around

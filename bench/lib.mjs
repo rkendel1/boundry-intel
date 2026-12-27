@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 import { digestOf } from '@appport/protocol';
+import { gunzipSync } from 'node:zlib';
+
+import { untar, verifyIntegrity } from '../src/knowledge/artifact.mjs';
 
 export function loadDataset(path) {
   const dataset = JSON.parse(readFileSync(path, 'utf8'));
@@ -26,6 +29,13 @@ export function verifyDataset(dataset, dir) {
   if (head !== dataset.commit) problems.push(`commit ${dataset.commit} not found`);
   for (const task of dataset.tasks) {
     for (const v of task.verify) {
+      if (v.absent) {
+        // Absence: the string occurs nowhere in the commit's tree (git grep finds nothing).
+        let found = true;
+        try { execFileSync('git', ['-C', dir, 'grep', '-q', '-F', '-e', v.includes, dataset.commit], { stdio: 'ignore' }); } catch { found = false; }
+        if (found) problems.push(`${task.id}: ${JSON.stringify(v.includes)} occurs in ${dataset.commit}, so it is not absent`);
+        continue;
+      }
       let text = null;
       try {
         text = execFileSync('git', ['-C', dir, 'show', `${dataset.commit}:${v.path}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -34,6 +44,35 @@ export function verifyDataset(dataset, dir) {
         continue;
       }
       if (!text.includes(v.includes)) problems.push(`${task.id}: ${v.path} does not contain ${JSON.stringify(v.includes)}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Checks tasks' `verifyArtifact` evidence against published artifacts: `{ package, version, path, present }` holds when
+ * the integrity-verified tarball of package@version contains (or, with present: false, does not contain) `path` or any
+ * file under `path/`. Network: the npm registry.
+ */
+export async function verifyArtifacts(dataset, { fetch: get = globalThis.fetch } = {}) {
+  const problems = [];
+  const cache = new Map();
+  const filesOf = async (pkg, version) => {
+    const key = `${pkg}@${version}`;
+    if (!cache.has(key)) {
+      const encoded = pkg.startsWith('@') ? `@${encodeURIComponent(pkg.slice(1))}` : encodeURIComponent(pkg);
+      const meta = await (await get(`https://registry.npmjs.org/${encoded}/${version}`)).json();
+      const gz = Buffer.from(await (await get(meta.dist.tarball)).arrayBuffer());
+      if (!verifyIntegrity(gz, meta.dist.integrity)) throw new Error(`${key}: integrity mismatch`);
+      cache.set(key, untar(gunzipSync(gz)).map((f) => f.path));
+    }
+    return cache.get(key);
+  };
+  for (const task of dataset.tasks) {
+    for (const v of task.verifyArtifact ?? []) {
+      const files = await filesOf(v.package, v.version);
+      const present = files.some((p) => p === v.path || p.startsWith(`${v.path}/`));
+      if (present !== v.present) problems.push(`${task.id}: ${v.package}@${v.version} ${v.present ? 'does not ship' : 'ships'} ${v.path}`);
     }
   }
   return problems;

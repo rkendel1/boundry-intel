@@ -13,7 +13,12 @@
  * commits by (path, blob, extractor version).
  */
 
-export const EXTRACTOR_VERSION = 'boundry.extract/1';
+export const EXTRACTOR_VERSION = 'boundry.extract/2';
+
+/** A semantic version as written in prose or manifests (no range operators). */
+const SEMVER = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g;
+/** A package name as documentation writes it in code spans: `@scope/name` or `name`. */
+const PACKAGE_SPAN = /`(@[a-z0-9][\w.-]*\/[a-z0-9][\w.-]*|[a-z][a-z0-9-]{1,63})`/g;
 
 export const MAX_SUMMARY = 280;
 export const MAX_SIGNATURE = 240;
@@ -161,6 +166,19 @@ function extractMarkdown(lines) {
     const body = lines.slice(h.line + 1, end + 1).join('\n');
     const prose = body.replace(/```[\s\S]*?```/g, ' ').split('\n').filter((l) => l.trim() && !/^\s*[|#>-]/.test(l)).join(' ');
     const mentions = [...new Set([...body.matchAll(/`([A-Za-z_$@][\w$./@:-]{1,80})`/g)].map((m) => m[1]))].slice(0, 50);
+    // Version claims: a package named in a code span and a version on the same line, in prose (not code blocks).
+    // Recorded as claims, never as facts: whether they hold is decided against the manifest at query time.
+    const versionClaims = [];
+    let inFence = false;
+    lines.slice(h.line, end + 1).forEach((line, k) => {
+      if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+      if (inFence) return;
+      const versions = [...line.matchAll(SEMVER)].map((m) => m[1]);
+      if (versions.length === 0) return;
+      for (const m of line.matchAll(PACKAGE_SPAN)) {
+        for (const version of versions) if (versionClaims.length < 20) versionClaims.push({ package: m[1], version, line: h.line + 1 + k });
+      }
+    });
     return {
       kind: 'section',
       name: clip(h.title.replace(/`/g, ''), 200),
@@ -170,6 +188,7 @@ function extractMarkdown(lines) {
       summary: clip(prose, MAX_SUMMARY),
       exported: false,
       mentions,
+      ...(versionClaims.length ? { versionClaims } : {}),
     };
   });
 }

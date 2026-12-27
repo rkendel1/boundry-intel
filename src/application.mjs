@@ -18,9 +18,11 @@
  * | `intel_events`                                  | `acceptance.mjs`     | accepted `boundry.event/1` envelopes       |
  * | `knowledge_snapshots`, `knowledge_files`,       | `knowledge/store.mjs`| ingested repository snapshots and the      |
  * | `knowledge_units`                               |                      | located units extracted from them          |
+ * | `knowledge_artifacts`, `knowledge_artifact_files` | `knowledge/store.mjs` | published release artifacts (evidence)   |
  *
- * Version 2 added the three knowledge collections and changed nothing else: every version 1 collection, field and
- * index is identical, so a version 1 store evolves to version 2 without rewriting a record.
+ * Version 2 added the three knowledge collections; version 3 added `knowledge_artifacts` and
+ * `knowledge_artifact_files` (release evidence). Each changed nothing else: every earlier collection, field and index is
+ * identical, so an earlier store evolves without rewriting a record.
  */
 import { defineStateContract } from '@feltdb/core';
 
@@ -30,7 +32,7 @@ import { EVENT_COLLECTION_SPEC } from './acceptance.mjs';
 import { KNOWLEDGE_COLLECTION_SPEC } from './knowledge/store.mjs';
 
 export const APPLICATION_NAME = 'boundry-intel';
-export const APPLICATION_VERSION = 2;
+export const APPLICATION_VERSION = 3;
 
 /** Every collection of the Boundry Intel application, with the field and index declarations of its owning module. */
 export const BOUNDRY_INTEL_CONTRACT = Object.freeze({

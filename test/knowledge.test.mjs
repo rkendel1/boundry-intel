@@ -17,7 +17,7 @@ import { createRequest } from '@appport/protocol';
 import { fromJSONSchema } from '@appport/schema';
 import { readFileSync } from 'node:fs';
 
-import { BOUNDRY_INTEL_CONTRACT, APPLICATION_NAME, prepare } from '../src/application.mjs';
+import { BOUNDRY_INTEL_CONTRACT, APPLICATION_NAME, APPLICATION_VERSION, prepare } from '../src/application.mjs';
 import { KNOWLEDGE_COLLECTIONS, KnowledgeReader, KnowledgeStore, extractFile, ingestRepository, renderContext, roleOf, tokenize } from '../src/knowledge/index.mjs';
 import { createIntelApplication } from '../src/capabilities.mjs';
 import { createIntelHandler } from '../src/server.mjs';
@@ -210,7 +210,7 @@ test('context answers are ranked, located, evidence-classified, excerpted from g
     assert.equal(top.location.blob, git(repo.dir, 'rev-parse', `${repo.v2}:src/store.mjs`), 'the blob is git\'s own id');
     assert.equal(top.location.url, `https://github.com/boundry-fixtures/kit/blob/${repo.v2}/src/store.mjs#L4-L9`);
     assert.deepEqual(top.evidence.testedBy, ['test/store.test.mjs']);
-    assert.ok(top.evidence.documentedIn[0].startsWith('README.md#L5'));
+    assert.deepEqual(top.evidence.documentedIn, ['README.md#L1 Kit', 'README.md#L5 Opening and closing a store'], 'sorted by path and line; a section includes its subsections');
     assert.equal(top.excerpt.text, STORE_V1.split('\n').slice(3, 9).join('\n'), 'the excerpt is the source, read from git');
     assert.ok(ctx.limitations.length >= 4, 'an answer always states its limits');
 
@@ -250,6 +250,15 @@ test('context answers are ranked, located, evidence-classified, excerpted from g
       assert.equal(r.ok, true, JSON.stringify(r.issues ?? r.errors ?? r).slice(0, 800));
     }
     assert.equal(contextSchema.validate({ ...ctx, findings: [{ ...ctx.findings[0], basis: 'rumour' }] }).ok, false, 'the schema refuses an unknown basis');
+
+    // The budget keeps findings before excerpts: a budget that fits every finding without excerpts returns every finding.
+    const roomy = await reader.context({ question: 'store ledger', repository: 'kit', limit: 6, budgetChars: 60_000 });
+    const leanTotal = roomy.findings.reduce((n, f) => n + JSON.stringify({ ...f, excerpt: null }).length, 0);
+    const tight = await reader.context({ question: 'store ledger', repository: 'kit', limit: 6, budgetChars: leanTotal + 10 });
+    assert.deepEqual(tight.findings.map((f) => f.id), roomy.findings.map((f) => f.id), 'no finding is dropped to make room for an excerpt');
+    assert.ok(tight.findings.some((f) => f.excerpt === null), 'excerpts give way instead');
+    assert.equal(tight.budget.omitted, 0);
+    assert.ok(tight.budget.used <= tight.budget.chars);
 
     // Rendering is provider-neutral text that keeps every citation.
     const text = renderContext(ctx);
@@ -317,7 +326,7 @@ test('knowledge survives closing and reopening the store, and an interrupted ing
   }
 });
 
-test('a version 1 Boundry Intel store evolves to version 2 without touching its records', async () => {
+test('a version 1 Boundry Intel store evolves to the current version without touching its records', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'knowledge-upgrade-'));
   const v1Collections = Object.fromEntries(Object.entries(BOUNDRY_INTEL_CONTRACT.collections).filter(([name]) => !Object.values(KNOWLEDGE_COLLECTIONS).includes(name)));
   let db = createFeltDB({ mode: 'local', namespace: 'boundry-intel-registry', path: dir, access: 'shared' });
@@ -329,7 +338,7 @@ test('a version 1 Boundry Intel store evolves to version 2 without touching its 
     await assert.rejects(db.collection('knowledge_snapshots').insert({ a: 1 }, 'x', { requireAbsent: true }), /not declared/);
 
     assert.equal(await prepare(db), true, 'version 1 is evolved');
-    assert.equal((await db.stateContract.active()).version, 2);
+    assert.equal((await db.stateContract.active()).version, APPLICATION_VERSION);
     assert.equal(await prepare(db), false, 'and only once');
     const after = await new RegistryStore(db).get('product:feltdb');
     assert.equal(after.digest, before.digest, 'the registry record keeps its digest');
