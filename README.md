@@ -273,7 +273,7 @@ npm ci
 npm test        # node --test on a real local FeltDB (temporary directory, enforced contract); no network
 ```
 
-100 tests, all passing, none skipped (`test/knowledge.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest They cover identity and idempotency, conflict on re-assertion, revision with
+101 tests, all passing, none skipped (`test/knowledge.test.mjs` and `test/bench.test.mjs` cover Boundry knowledge and the benchmark's deterministic parts). `test/inspection.test.mjs` covers the read surface: discovery, retrieval with provenance and integrity, filters, paging 450 records with nothing lost or repeated, export, invalid input, credentials and attribution, read-only (every capability leaves the store byte-identical), refusals, storage failure, unready storage, staleness, MCP and the CLI. The rest cover identity and idempotency, conflict on re-assertion, revision with
 history, provenance preservation, dangling and reflexive relationships, durability across reopen, the FeltDB contract
 refusing a second contract and an undeclared collection, every projection and journey, validator negatives for every
 kind, schema/validator agreement for both contracts, publisher issue/authenticate/revoke and the refusals around
@@ -285,9 +285,10 @@ and recovery of every collection after closing and reopening the store.
 
 | Not here | Why | Depends on |
 |---|---|---|
-| An HTTP surface | authentication and acceptance are here as functions (`PublisherDirectory`, `EventAcceptor`); routing them needs a deployment | Q1 (FeltDB authority) |
 | Operator authentication | `issue` and `revoke` are operator acts; whoever calls them owns authenticating the operator, exactly as the old implementation's owner token lived in its HTTP layer | Q2 (owner identity) |
-| Deployment, configuration, a Vercel function | no FeltDB authority has been chosen; `server:` mode is unverified | Q1 |
+| A verified live deployment of the read surface | the service runs as described in `docs/deployment.md` §10; the AppPort/MCP read surface and knowledge are not verified on the host (§11, §12) | host access |
+| Scheduled knowledge sync, semantic retrieval, authority-aware ranking | ingestion runs on demand (`npm run knowledge -- sync`); ranking is lexical; see `docs/intelligence/architecture.md` §5 | later |
+| Model training | the dataset format and generator exist; no weights are trained here, and no model is called by the service | later |
 | Dashboards | projections exist; rendering them is a later PR, and a dashboard is never an authority | later |
 | A GitHub sync job | would create `repository` and `released-from` references from GitHub; needs an integration identity, a credential home and a schedule | Q1, Q6 |
 | A product-side event emitter, metrics, rate windows, retention sweeping | each needs a deployment or a schedule; the old implementation's designs stand and are not migrated | Q1 |

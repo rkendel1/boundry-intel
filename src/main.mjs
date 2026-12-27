@@ -29,10 +29,20 @@ import { assertPersistentMount, describeConfig, resolveRuntimeConfig, Configurat
 import { startIntelServer } from './server.mjs';
 import { KnowledgeReader, KnowledgeStore, repositoryIdOf } from './knowledge/index.mjs';
 
-/** repositoryId → git checkout, from the optional knowledge sources file (config/knowledge-sources.example.json). */
+/**
+ * repositoryId → git checkout, from the optional knowledge sources file (config/knowledge-sources.example.json). An
+ * unreadable or malformed file is a configuration error, reported like every other one, never a crash.
+ */
 export function knowledgeSourceDirs(file) {
   if (!file) return new Map();
-  const { repositories = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  let repositories;
+  try {
+    ({ repositories } = JSON.parse(readFileSync(file, 'utf8')));
+  } catch (error) {
+    throw new ConfigurationError('the knowledge sources file cannot be read', { problems: [`BOUNDRY_INTEL_KNOWLEDGE_SOURCES (${file}): ${error.code ?? error.message}`] });
+  }
+  const bad = Array.isArray(repositories) ? repositories.filter((r) => !r || typeof r.owner !== 'string' || typeof r.name !== 'string' || typeof r.dir !== 'string') : null;
+  if (!bad || bad.length) throw new ConfigurationError('the knowledge sources file is malformed', { problems: ['BOUNDRY_INTEL_KNOWLEDGE_SOURCES must hold { "repositories": [{ "owner", "name", "dir", "host"? }] }'] });
   return new Map(repositories.map((r) => [repositoryIdOf(r), resolve(dirname(file), r.dir)]));
 }
 
@@ -58,8 +68,10 @@ const log = (entry) => process.stdout.write(`${JSON.stringify(entry)}\n`);
 
 export async function main() {
   let config;
+  let sourceDirs;
   try {
     config = resolveRuntimeConfig(process.env);
+    sourceDirs = knowledgeSourceDirs(config.knowledgeSources);
   } catch (error) {
     if (error instanceof ConfigurationError) {
       log({ event: 'configuration.invalid', problems: error.problems, at: new Date().toISOString() });
@@ -112,7 +124,6 @@ export async function main() {
     readiness,
     service: { name: 'boundry-intel', version, startedAt, storage: describeConfig(config).storage },
   });
-  const sourceDirs = knowledgeSourceDirs(config.knowledgeSources);
   const knowledge = new KnowledgeReader(new KnowledgeStore(db), { sourceDir: (id) => sourceDirs.get(id) ?? null });
   const application = createIntelApplication(inspector, {
     version,

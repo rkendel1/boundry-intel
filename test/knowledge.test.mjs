@@ -23,7 +23,8 @@ import { createIntelApplication } from '../src/capabilities.mjs';
 import { createIntelHandler } from '../src/server.mjs';
 import { resolveRuntimeConfig } from '../src/config.mjs';
 import { IngestionMonitor, IntelInspector } from '../src/inspection.mjs';
-import { storageReadiness } from '../src/main.mjs';
+import { knowledgeSourceDirs, storageReadiness } from '../src/main.mjs';
+import { ConfigurationError } from '../src/config.mjs';
 import { harness, docs } from './support.mjs';
 
 const REPO = { owner: 'boundry-fixtures', name: 'kit' };
@@ -386,5 +387,22 @@ test('models and agents reach knowledge through the same AppPort capabilities an
   } finally {
     await h.close();
     await repo.close();
+  }
+});
+
+test('the knowledge sources file resolves mirrors relative to itself; a missing or malformed one is a configuration error, not a crash', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'knowledge-sources-'));
+  try {
+    const file = join(dir, 'sources.json');
+    await writeFile(file, JSON.stringify({ repositories: [{ owner: 'boundry-fixtures', name: 'kit', dir: '../mirrors/kit' }] }));
+    assert.deepEqual([...knowledgeSourceDirs(file)], [['repository:github.com/boundry-fixtures/kit', join(dir, '..', 'mirrors', 'kit')]]);
+    assert.equal(knowledgeSourceDirs(null).size, 0, 'optional');
+    assert.throws(() => knowledgeSourceDirs(join(dir, 'missing.json')), (e) => e instanceof ConfigurationError && /ENOENT/.test(e.problems[0]));
+    await writeFile(file, '{ not json');
+    assert.throws(() => knowledgeSourceDirs(file), ConfigurationError);
+    await writeFile(file, JSON.stringify({ repositories: [{ owner: 'x' }] }));
+    assert.throws(() => knowledgeSourceDirs(file), (e) => e instanceof ConfigurationError && /must hold/.test(e.problems[0]));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
