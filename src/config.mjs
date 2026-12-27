@@ -94,6 +94,8 @@ export function resolveRuntimeConfig(env = process.env) {
   // service holds without holding the token that issues and revokes publisher keys. Optional: the operator token reads
   // too. It must not equal the operator token, or "read-only" would be a label rather than a boundary.
   const readerToken = trimmed(env.BOUNDRY_INTEL_READER_TOKEN) ?? null;
+  // Optional: a JSON file naming git checkouts of ingested repositories, so knowledge answers can carry excerpts.
+  const knowledgeSources = trimmed(env.BOUNDRY_INTEL_KNOWLEDGE_SOURCES) ?? null;
   if (readerToken && readerToken.length < 32) problems.push('BOUNDRY_INTEL_READER_TOKEN must be at least 32 characters.');
   if (readerToken && operatorToken && readerToken === operatorToken) problems.push('BOUNDRY_INTEL_READER_TOKEN must differ from BOUNDRY_INTEL_OPERATOR_TOKEN.');
 
@@ -125,6 +127,7 @@ export function resolveRuntimeConfig(env = process.env) {
     port,
     operatorToken,
     readerToken,
+    knowledgeSources,
     maxBodyBytes,
     requestTimeoutMs,
   });

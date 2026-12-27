@@ -51,6 +51,7 @@ misconfiguration away from a public bundle. FeltDB's own guidance is the same: a
 | `BOUNDRY_INTEL_OPERATOR_TOKEN` | yes in production | at least 32 characters. Without it the publisher routes are **not mounted** |
 | `PORT` | no | default 8080; `0` asks the operating system to choose |
 | `BOUNDRY_INTEL_MAX_BODY_BYTES` | no | default 1 MiB |
+| `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` | no | path to a `boundry.knowledge-sources/1` JSON file naming local git mirrors of ingested repositories (§12). Without it, knowledge answers carry locations but no excerpts. An unreadable or malformed file stops the process with exit 78 |
 | `BOUNDRY_INTEL_REQUEST_TIMEOUT_MS` | no | default 30 000 |
 
 **Secrets never go in the repository.** `.env.local` and `.feltdb/` are git-ignored and written mode 600;
@@ -287,3 +288,21 @@ redeployed, the live service answers 404 on these routes.
 (`scripts/verify-backup.mjs`); restore goes into a new volume, never over the live one (operator guide §7). Deploying
 the read surface and reading production for the first time is written up as a single task with stop conditions and a
 rollback: [`runbooks/deploy-and-verify-read-surface.md`](runbooks/deploy-and-verify-read-surface.md).
+
+## 12. Boundry knowledge (application contract version 2)
+
+Boundry knowledge (`src/knowledge/`, README "Boundry knowledge") adds three collections to the one application contract,
+which is now version 2. Nothing about version 1 changes: every version 1 collection, field and index is identical.
+
+| Step | What | Why |
+|---|---|---|
+| Back up first | `scripts/backup.sh`, then `scripts/verify-backup.mjs` | contract evolution is not reversible in place |
+| Embedded store | nothing to do: `prepare(db)` evolves an existing version 1 store to version 2 on start (tested in `test/knowledge.test.mjs`) | the process governs a local store |
+| Managed authority | publish and promote the regenerated `boundry-intel.contract.json` (§6) before deploying the new process | an authority enforces only a published contract |
+| Git | the image installs `git` (Dockerfile); mount read-only git mirrors of the repositories to serve and name them in `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` | ingestion and excerpts read git objects |
+| Ingest | `npm run knowledge -- sync --config <sources file> --data <store>` against the same store, or `ingest --dir … --repository owner/name` | no schedule exists yet; scheduling is future work |
+| Verify | `POST /mcp tools/list` lists `intel_knowledge_context`, `intel_knowledge_snapshots`, `intel_knowledge_source`; `intel.datasets.list` counts `knowledge_*` | proves the capability and the data are live |
+
+**Not verified:** none of this has been run on the live host. The read surface itself is still unverified there (§11).
+Mirrors of private repositories make the units of those repositories as private as the repositories: serve them only
+behind the existing read credential.

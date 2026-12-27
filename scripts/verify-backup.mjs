@@ -25,7 +25,7 @@ import { createFeltDB } from '@feltdb/core';
 import { BOUNDRY_INTEL_CONTRACT } from '../src/application.mjs';
 import { eventDigest } from '../src/events.mjs';
 
-const TIME_FIELD = { intel_events: 'receivedAt', intel_publishers: 'createdAt', registry_records: 'recordedAt', registry_revisions: 'supersededAt' };
+const TIME_FIELD = { intel_events: 'receivedAt', intel_publishers: 'createdAt', registry_records: 'recordedAt', registry_revisions: 'supersededAt', knowledge_snapshots: 'ingestedAt' };
 
 export async function verifyBackup(archive, { namespace = 'intel', expectEvents } = {}) {
   const report = { archive, namespace, feltdb: feltdbVersion(), restorable: false, collections: {}, problems: [] };

@@ -19,13 +19,16 @@
     "./server": "./src/server.mjs",
     "./config": "./src/config.mjs",
     "./inspection": "./src/inspection.mjs",
-    "./capabilities": "./src/capabilities.mjs"
+    "./capabilities": "./src/capabilities.mjs",
+    "./knowledge": "./src/knowledge/index.mjs"
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "start": "node src/main.mjs",
     "contract": "node scripts/contract.mjs",
-    "intel": "node scripts/intel.mjs"
+    "intel": "node scripts/intel.mjs",
+    "knowledge": "node scripts/knowledge.mjs",
+    "bench": "node bench/run.mjs"
   },
   "dependencies": {
     "@appport/authorization": "1.1.1",

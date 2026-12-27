@@ -21,6 +21,7 @@ import { EVENT_COLLECTIONS } from './acceptance.mjs';
 import { PUBLISHER_COLLECTIONS } from './publishers.mjs';
 import { COLLECTIONS as REGISTRY_COLLECTIONS } from './store.mjs';
 import { eventDigest } from './events.mjs';
+import { KNOWLEDGE_COLLECTIONS } from './knowledge/store.mjs';
 
 /** Hard bounds. A page is never larger than `MAX_PAGE`; a count never scans more than `MAX_COUNT` records. */
 export const LIMITS = Object.freeze({ DEFAULT_PAGE: 50, MAX_PAGE: 200, MAX_COUNT: 100_000, COUNT_PAGE: 1000, RECENT_REFUSALS: 50 });
@@ -72,6 +73,36 @@ export const DATASETS = Object.freeze({
     retention: 'Kept indefinitely.',
     sensitivity: 'As registry records.',
     readVia: ['intel.registry.get'],
+  },
+  [KNOWLEDGE_COLLECTIONS.snapshots]: {
+    title: 'Knowledge snapshots',
+    description: 'Repository commits ingested into Boundry knowledge, each complete: repository, commit, commit time, ref, extractor version, file and unit counts. A snapshot exists only once every file and unit it covers is stored.',
+    classification: 'normalized-record',
+    timeField: 'ingestedAt',
+    provenanceFields: ['repositoryId', 'commit', 'committedAt', 'locator', 'extractorVersion', 'ingestedAt', 'ingestedBy', 'filesDigest'],
+    retention: 'Kept indefinitely: an earlier commit stays queryable as historical.',
+    sensitivity: 'Statements about repositories (names, commits). Git remains the authority for content.',
+    readVia: ['intel.knowledge.snapshots'],
+  },
+  [KNOWLEDGE_COLLECTIONS.files]: {
+    title: 'Knowledge file maps',
+    description: 'For each snapshot, the indexable path → git blob map of its commit, with each file\'s role.',
+    classification: 'normalized-record',
+    timeField: null,
+    provenanceFields: ['snapshotId', 'path', 'blob'],
+    retention: 'Kept indefinitely, with its snapshot.',
+    sensitivity: 'Repository paths and blob ids. No content.',
+    readVia: ['intel.knowledge.source'],
+  },
+  [KNOWLEDGE_COLLECTIONS.units]: {
+    title: 'Knowledge units',
+    description: 'Located statements extracted deterministically from one git blob: symbols, tests, documentation sections, manifest facts and records, with a one-line signature and a bounded derived summary. Never file bodies: excerpts are read from git when asked for.',
+    classification: 'derived-record',
+    timeField: null,
+    provenanceFields: ['repositoryId', 'path', 'blob', 'lineStart', 'lineEnd', 'extractorVersion'],
+    retention: 'Kept indefinitely; reused by every snapshot whose commit holds the same blob.',
+    sensitivity: 'Derived from repository source: identifiers, short summaries and manifest facts of the ingested repositories. A unit of a private repository is as private as that repository.',
+    readVia: ['intel.knowledge.context'],
   },
 });
 
@@ -237,7 +268,8 @@ export class IntelInspector {
 
   async #collectionStats(collection) {
     const { timeField } = DATASETS[collection];
-    const [{ count, capped }, earliest, latest] = await Promise.all([this.#count(collection), this.#edge(collection, timeField, 'asc'), this.#edge(collection, timeField, 'desc')]);
+    const none = Promise.resolve(null);
+    const [{ count, capped }, earliest, latest] = await Promise.all([this.#count(collection), timeField ? this.#edge(collection, timeField, 'asc') : none, timeField ? this.#edge(collection, timeField, 'desc') : none]);
     return { name: collection, count, countCapped: capped, timeField, earliest, latest };
   }
 
