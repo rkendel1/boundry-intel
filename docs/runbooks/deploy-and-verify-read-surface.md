@@ -34,7 +34,7 @@ docker ps --filter name=boundry-intel --format '{{.Image}} {{.Status}} {{.Ports}
 ```
 
 ```bash
-curl -s https://intel.trythissoftware.com/ready
+curl -s https://intel.boundry.company/ready
 ```
 
 ```bash
@@ -87,13 +87,13 @@ docker tag boundry-intel:next boundry-intel:local && docker rm -f boundry-intel 
 ## 5. Verify the deployment
 
 ```bash
-curl -s https://intel.trythissoftware.com/ready
+curl -s https://intel.boundry.company/ready
 ```
 
 **STOP** unless it is 200 and `"status":"ready"`.
 
 ```bash
-for p in /appport/manifest /.well-known/appport; do curl -s -o /dev/null -w "$p %{http_code}\n" https://intel.trythissoftware.com$p; done; curl -s -o /dev/null -w "/mcp %{http_code}\n" -X POST https://intel.trythissoftware.com/mcp
+for p in /appport/manifest /.well-known/appport; do curl -s -o /dev/null -w "$p %{http_code}\n" https://intel.boundry.company$p; done; curl -s -o /dev/null -w "/mcp %{http_code}\n" -X POST https://intel.boundry.company/mcp
 ```
 
 **STOP** unless all three answer `401`. 404 means the old image is still running; 200 means the read surface is open.
