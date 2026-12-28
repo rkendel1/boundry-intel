@@ -161,6 +161,92 @@ That separation is the point, and it is why acceptance is a different module fro
 changes must never require rewriting an immutable record of what was reported. Reading is a reader's work over the
 stored bytes.
 
+## 4a. Registry ingestion: `POST /v1/registry`
+
+A publisher submits one `boundry.registry/1` document about its own subject, with the evidence of how it got it.
+`src/ingestion.mjs` reconciles it with what the registry holds; `RegistryStore` validates and writes it.
+
+```http
+POST /v1/registry
+Authorization: Bearer bik_<publisher id>_<secret>
+Content-Type: application/json
+
+{
+  "document": {
+    "schema": "boundry.registry/1",
+    "kind": "repository",
+    "host": "github.com", "owner": "rkendel1", "name": "boundry-intel",
+    "defaultBranch": "main", "visibility": "public", "archived": false,
+    "provenance": {
+      "kind": "reference",
+      "source": { "system": "github", "locator": "https://github.com/rkendel1/boundry-intel" },
+      "assertedBy": { "type": "job", "id": "stack-intel" },
+      "observedAt": "2026-12-28T16:30:02Z"
+    }
+  },
+  "evidence": {
+    "collectedAt": "2026-12-28T16:30:01Z",
+    "commit": "8c0e7e8…",
+    "run": "https://github.com/rkendel1/stack-intel/actions/runs/…"
+  }
+}
+```
+
+- **Authority.**
+  - The key needs `registry:assert`, and the document's subject must be the key's subject: an entity's own id, or a
+    relationship's `from`.
+  - A `registered-with` relationship with status `verified` also needs `registration:verify`.
+  - Refusals are `publisher.scope` and `publisher.subject` (403); no key, or an unknown or revoked one, is 401.
+- **Identity.** The registry id is derived from the natural key (`repository:github.com/<owner>/<name>`), so a
+  repository scanned every day is one record.
+- **What it records.** The `evidence` is not part of the document:
+  - `observedAt`: when the source was read;
+  - `collectedAt`: when the collector ran;
+  - `commit`: the source's head at that time;
+  - `run`: where the collection can be inspected.
+  
+  These, the authenticated publisher id and the registry's `receivedAt` go into an append-only row in
+  `registry_observations`.
+
+| Answer | HTTP | Meaning |
+|---|---|---|
+| `recorded` | 201 | first statement about this id; revision 1 |
+| `unchanged` | 200 | the record already says this (any `observedAt`); an observation is added, no revision |
+| `revised` | 200 | the assertion changed and was observed later; a new revision, and the old one is kept in `registry_revisions` |
+| `stale` | 409 | a different assertion, observed at or before the recorded one; nothing written |
+| `conflict` | 409, `retryable: true` | the record changed during the write; resend |
+| `rejected` | 422 | invalid, or it would change the record's provenance kind; `issues` name the pointer, never the value |
+| — | 503, `retryable: true` | storage failed; nothing acknowledged |
+
+**Retries.** A resend of an accepted submission gets its original answer with `duplicate: true`, and nothing new is
+written. The observation's id is derived from (registry id, publisher, `observedAt`, assertion).
+
+`GET /v1/registry/<url-encoded id>` reads back the record, its history and its observations, for the publisher of that
+subject. Readers get the same through `intel.registry.get`, which now also returns `observations`.
+
+**Evidence classes, in existing terms.**
+
+| Class | How it is represented |
+|---|---|
+| Observed (read from an authority) | `provenance.kind: reference`, `source.system` the authority (`github`), `locator` where |
+| Declared (stated, not checked) | `provenance.kind: observation` (operator, product or integration); a registration is `pending` |
+| Verified | only `registered-with` with `status: verified`, `method` and `lastVerifiedAt`, under `registration:verify` |
+| Documented | no class of its own in `/1`: a `reference` to `product-repository` with a locator to the document |
+| Unknown | absent. A member that was not observed is left out, never `false`; no record means not known |
+
+Ingestion never changes a record's class: a submission that would turn a `reference` into an `observation` (or the
+reverse) is `rejected`, because reclassifying evidence is an operator act.
+
+**Credentials.**
+- **Issue.** An operator issues a repository-bound key with `POST /v1/publishers`, scopes `["registry:assert"]`. The
+  key is shown once and stored hashed.
+- **Rotate.** Issue a new key for the same subject, switch the collector to it, then revoke the old one with
+  `POST /v1/publishers/<id>/revoke`. Both work until the revoke.
+- **Audit.** Each submission writes one log line `registry.submission`, with the publisher, id, answer and issue
+  codes, never the document or the key. Accepted ones also write their observation row.
+- **One key per repository.** A key speaks for one subject, so a collector covering many repositories holds one key
+  for each.
+
 ## 5. The isolation that is actually enforced
 
 Stated plainly, because "isolation" can mean several things and only two of them are implemented here:

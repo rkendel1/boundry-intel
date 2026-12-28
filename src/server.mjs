@@ -25,6 +25,8 @@
  * | GET    | `/ready`                        | anyone       |
  * | POST   | `/v1/events`                    | publisher    |
  * | GET    | `/v1/events/:productId/:eventId`| publisher    |
+ * | POST   | `/v1/registry`                  | publisher    |
+ * | GET    | `/v1/registry/:registryId`      | publisher    |
  * | POST   | `/v1/publishers`                | operator     |
  * | POST   | `/v1/publishers/:id/revoke`     | operator     |
  * | GET    | `/v1/publishers`                | operator     |
@@ -70,6 +72,8 @@ const bearer = (request) => {
 
 /** The HTTP status one envelope's answer deserves, for a single-envelope request. */
 const STATUS_OF = Object.freeze({ accepted: 200, duplicate: 200, conflict: 409, rejected: 400, unauthorized: 403 });
+/** The HTTP status of a registry submission's answer (`RegistryIngestor.submit`). */
+const REGISTRY_STATUS = Object.freeze({ recorded: 201, revised: 200, unchanged: 200, rejected: 422, forbidden: 403, stale: 409, conflict: 409, missing: 409 });
 
 class RequestError extends Error {
   constructor(status, code, message, extra = {}) {
@@ -110,6 +114,8 @@ async function readJson(request, maxBodyBytes) {
  *   config: ReturnType<import('./config.mjs').resolveRuntimeConfig>,
  *   publishers: import('./publishers.mjs').PublisherDirectory,
  *   events: import('./acceptance.mjs').EventAcceptor,
+ *   registry?: import('./ingestion.mjs').RegistryIngestor,
+ *   store?: import('./store.mjs').RegistryStore,
  *   readiness: () => Promise<{ ready: boolean, detail?: string }>,
  *   application?: import('@appport/core').AppPortApplication,
  *   monitor?: import('./inspection.mjs').IngestionMonitor,
@@ -117,7 +123,7 @@ async function readJson(request, maxBodyBytes) {
  *   now?: () => Date,
  * }} parts
  */
-export function createIntelHandler({ config, publishers, events, readiness, application, monitor, log = defaultLog, now = () => new Date() }) {
+export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, monitor, log = defaultLog, now = () => new Date() }) {
   const operatorEnabled = Boolean(config.operatorToken);
   const credentials = { operatorToken: config.operatorToken, readerToken: config.readerToken ?? null, now };
 
@@ -263,6 +269,57 @@ export function createIntelHandler({ config, publishers, events, readiness, appl
         const stored = await events.get(decodeURIComponent(productId), decodeURIComponent(eventId));
         if (!stored) throw new RequestError(404, 'NOT_FOUND', 'no such event');
         return { status: 200, body: stored };
+      },
+    },
+
+    // ── Registry ingestion (src/ingestion.mjs): a publisher submits evidence about its own subject ────────────
+    {
+      method: 'POST',
+      path: /^\/v1\/registry$/,
+      handle: async (request) => {
+        if (!registry) throw new RequestError(404, 'NOT_FOUND', 'registry ingestion is not enabled on this service');
+        const key = bearer(request);
+        if (!key) {
+          monitor?.request('unauthenticated', { code: 'PUBLISHER_UNAUTHENTICATED' });
+          throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
+        }
+        const body = await readJson(request, config.maxBodyBytes);
+        let answer;
+        try {
+          const publisher = await publishers.authenticate(key);
+          if (!publisher) {
+            monitor?.request('unauthenticated', { code: 'PUBLISHER_UNAUTHENTICATED' });
+            throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
+          }
+          answer = await registry.submit(publisher, body);
+          if (answer.status !== 'forbidden') await publishers.touch(publisher.publisherId);
+          // The audit line: who, about what, and the answer. Never the document, never the key.
+          log({ event: 'registry.submission', publisherId: publisher.publisherId, id: answer.id ?? null, status: answer.status, revision: answer.revision ?? null, duplicate: answer.duplicate ?? false, issues: (answer.issues ?? []).map((i) => i.code), at: now().toISOString() });
+        } catch (error) {
+          if (error instanceof RequestError) throw error;
+          log({ event: 'storage.unavailable', code: error?.code ?? error?.name ?? 'UNKNOWN', message: String(error?.message ?? error).slice(0, 500), at: now().toISOString() });
+          throw new RequestError(503, 'STORAGE_UNAVAILABLE', 'the submission could not be stored; nothing was acknowledged. Resend it unchanged: a resend of an accepted submission answers with its original outcome.', { retryable: true });
+        }
+        const { current, ...rest } = answer;
+        const status = answer.duplicate ? 200 : (REGISTRY_STATUS[answer.status] ?? 500);
+        return { status, body: { ...rest, retryable: answer.status === 'conflict' } };
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/v1\/registry\/([^/]+)$/,
+      handle: async (request, [encoded]) => {
+        if (!registry || !store) throw new RequestError(404, 'NOT_FOUND', 'registry ingestion is not enabled on this service');
+        const key = bearer(request);
+        if (!key) throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
+        const publisher = await publishers.authenticate(key);
+        if (!publisher) throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
+        const id = decodeURIComponent(encoded);
+        // Bounded by the same subject binding as writing: a publisher reads back what it may speak about.
+        if (id !== publisher.subject) throw new RequestError(403, 'REGISTRY_SUBJECT_FORBIDDEN', 'a publisher may only read its own subject');
+        const record = await store.get(id);
+        if (!record) throw new RequestError(404, 'NOT_FOUND', 'nothing is recorded under this id');
+        return { status: 200, body: { record, history: await store.history(id), observations: await registry.observations(id) } };
       },
     },
 

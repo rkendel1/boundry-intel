@@ -479,3 +479,17 @@ export function documentDigest(document) {
   const { recordedAt, ...assertion } = provenance ?? {};
   return digestOf({ ...rest, id: registryIdOf(document), provenance: assertion });
 }
+
+/**
+ * Digest of what a document *says*, without when it was said: `documentDigest` minus `provenance.observedAt` (and the
+ * registry's `recordedAt`). Two observations of the same facts at different times share it, so a collector that re-reads
+ * an unchanged authority confirms the current record instead of revising it.
+ */
+export function assertionDigest(document) {
+  const { provenance, ...rest } = document;
+  const { recordedAt, observedAt, ...assertion } = provenance ?? {};
+  return digestOf({ ...rest, id: registryIdOf(document), provenance: assertion });
+}
+
+/** The registry id a document speaks about: itself for an entity, its `from` for a relationship. */
+export const subjectOf = (document) => (document?.kind === RELATIONSHIP_KIND ? document.from : registryIdOf(document));

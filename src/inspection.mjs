@@ -268,6 +268,7 @@ export class IntelInspector {
   #events;
   #publishers;
   #registry;
+  #observations;
   #monitor;
   #readiness;
   #service;
@@ -285,11 +286,12 @@ export class IntelInspector {
    *   now?: () => Date,
    * }} parts
    */
-  constructor({ db, events, publishers, registry, monitor, readiness, service, now = () => new Date() }) {
+  constructor({ db, events, publishers, registry, observations, monitor, readiness, service, now = () => new Date() }) {
     this.#db = db;
     this.#events = events;
     this.#publishers = publishers;
     this.#registry = registry;
+    this.#observations = observations ?? null;
     this.#monitor = monitor ?? null;
     this.#readiness = readiness ?? (async () => ({ ready: true }));
     this.#service = service ?? null;
@@ -426,12 +428,13 @@ export class IntelInspector {
     return { records: page.records.map(registryView), nextCursor: page.nextCursor };
   }
 
-  /** One registry record with its full revision history and every relationship that names it. */
+  /** One registry record with its full revision history, every relationship that names it, and its latest observations. */
   async getRegistry({ id }) {
     const [current] = (await this.#db.query({ collection: REGISTRY_COLLECTIONS.records, where: [{ field: 'registryId', eq: id }], limit: 1 })).records;
     if (!current) return null;
     const [history, outgoing, incoming] = await Promise.all([this.#registry.history(id), this.#registry.relationships({ from: id }), this.#registry.relationships({ to: id })]);
-    return { record: registryView(current), history, relationships: { outgoing, incoming } };
+    const observations = this.#observations ? await this.#observations.observations(id, { limit: 50 }) : [];
+    return { record: registryView(current), history, relationships: { outgoing, incoming }, observations };
   }
 
   /** Publishers, with what each has delivered: the "collectors" of this system. Never the key or its hash. */
