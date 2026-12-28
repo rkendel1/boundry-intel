@@ -21,6 +21,7 @@ test('every kind has a valid form and a derived, stable id', () => {
     host: docs.host(),
     runtime: docs.runtime(),
     route: docs.route(),
+    recovery: docs.recovery(),
     relationship: docs.relationship('repository-of', 'repository:github.com/rkendel1/flow_db', 'product:feltdb', { role: 'primary' }),
   };
   assert.deepEqual(Object.keys(valid).sort(), [...KINDS].sort());
@@ -47,6 +48,7 @@ test('every kind has a valid form and a derived, stable id', () => {
     host: 'host:host-1',
     runtime: 'runtime:host-1/container/web',
     route: 'route:host-1/edge/web',
+    recovery: 'recovery:host-1/local-backup',
     relationship: ids.relationship,
   });
   assert.match(ids.relationship, /^relationship:repository-of:[0-9a-f]{16}$/);

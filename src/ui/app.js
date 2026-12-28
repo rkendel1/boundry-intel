@@ -95,6 +95,7 @@ views.overview = async () => {
     h('p', { class: 'dim' }, 'As of ', when(o.at), '. Counts are of records held; a record existing does not mean the thing it describes is healthy.'),
     failing.length > 0 && h('div', { class: 'notice' }, `${failing.length} source(s) reported a failed or incomplete last run: `, failing.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
     overdue.length > 0 && h('div', { class: 'notice' }, `${overdue.length} source(s) have not collected on schedule, so their records may be out of date: `, overdue.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
+    recovery(o.recovery),
     h('div', { class: 'columns' },
       h('section', {}, CATEGORIES.map(([category, title, none]) => [h('h2', {}, h('a', { href: `#/findings?category=${category}` }, title)),
         table(['What', 'Records'], o.exceptions.filter((e) => e.category === category).map((e) => [e.label, h('a', { href: `#/findings?category=${category}&code=${e.code}` }, e.count)]), none)]),
@@ -113,6 +114,21 @@ views.overview = async () => {
         table(['Source', 'Records', 'Last collected'], o.sources.map((s) => [s.name, s.records, when(s.lastCollectedAt)])))),
   ];
 };
+
+// Each stage is shown as what it is. Nothing here concludes that the platform is recoverable.
+const STAGES = [['local-backup', 'Backup on the host'], ['off-host-copy', 'Copy off the host'], ['restore-drill', 'Restore drill']];
+function recovery(reported) {
+  const hosts = [...new Set(reported.map((r) => r.host))].sort();
+  if (!hosts.length) return h('section', {}, h('h2', {}, 'Recovery'), h('p', { class: 'dim' }, 'No backup or restore has been reported. Nothing here says anything could be recovered.'));
+  const detail = (r) => r.stage === 'restore-drill'
+    ? `from the ${r.copy === 'offsite' ? 'off-host' : 'local'} copy: ${r.verified} verified, ${r.booted} started, ${r.files} unpacked`
+    : [r.items !== undefined && `${r.items} sources`, r.bytes !== undefined && `${Math.round(r.bytes / 1e6)} MB`, r.stage === 'off-host-copy' && (r.secretsIncluded ? 'with secrets' : 'without secrets')].filter(Boolean).join(', ');
+  return h('section', {}, h('h2', {}, 'Recovery'), hosts.map((host) => table(['Stage', 'Last result', 'When', 'Detail'], STAGES.map(([stage, title]) => {
+    const r = reported.find((x) => x.host === host && x.stage === stage);
+    if (!r) return [title, tag('none on record', 'warn'), '—', stage === 'off-host-copy' ? 'Losing this host would lose its data.' : '—'];
+    return [ref(r.id, title), tag(r.outcome, r.outcome === 'succeeded' && !r.attention.includes('recovery-late') ? 'ok' : 'bad'), when(r.performedAt), [detail(r), r.failed?.length ? `; failed: ${r.failed.join(', ')}` : '']];
+  }))));
+}
 
 const CATEGORIES = [
   ['failure', 'Confirmed failures', 'No record states a failure. That is not proof there is none.'],

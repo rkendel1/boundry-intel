@@ -30,6 +30,10 @@ export const FINDINGS = Object.freeze({
   'ci-failing': finding('investigate', 'Latest CI run failed', 'A build or release path is broken; running systems are not necessarily affected.'),
   'certificate-expiring': finding('investigate', `Certificate expires within ${CERT_WARNING_DAYS} days`, 'Renewal should have happened.'),
   'port-check-only': finding('evidence', 'Route checked only by an open port', 'Nothing says the application behind it works.'),
+  'recovery-failed': finding('failure', 'Backup, off-host copy or restore drill failed', 'The last attempt did not succeed, so what can be recovered is older than it should be, or unproven.'),
+  'recovery-late': finding('investigate', 'Backup or restore evidence is old', 'Data written since would be lost, and an old drill says nothing about current data.'),
+  'no-off-host-copy': finding('investigate', 'No off-host copy on record', 'A backup on the same machine does not survive losing the machine.'),
+  'restore-unproven': finding('evidence', 'Restored but not functionally verified', 'A service that starts has not been shown to do its work.'),
   'commit-unknown': finding('evidence', 'Image states no commit', 'What source produced it cannot be told.'),
   'identity-by-name': finding('evidence', 'Running build matched by name only', 'A tag can be moved; this does not prove what is running.'),
   'build-missing': finding('evidence', 'No build record for this release', 'The deployment cannot be traced to an artifact.'),
@@ -37,6 +41,8 @@ export const FINDINGS = Object.freeze({
   'overdue': finding('stale', 'Its source has not collected recently', 'The values shown may no longer be true.'),
 });
 
+/** How old each stage may be when it is looked at: the backup and its copy are hourly, the drill weekly. */
+export const RECOVERY_MAX_HOURS = Object.freeze({ 'local-backup': 3, 'off-host-copy': 3, 'restore-drill': 192 });
 /** How long a source may be silent before its records are not known to be current: the deployed schedules plus slack. */
 export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, 'boundry-ci': 8, github: 30 });
 /** Systems whose facts the registry is meant to hold. One with no record is a gap, not an empty answer. */
@@ -130,6 +136,7 @@ export class OperationsView {
       outcomes: count(m.items.filter((i) => i.kind === 'deployment'), (i) => i.facts.outcome),
       revised: m.items.filter((i) => i.revision > 1).length,
       sources: m.sources,
+      recovery: m.items.filter((i) => i.kind === 'recovery').map((i) => ({ id: i.id, host: i.host, currency: i.currency, lastObservedAt: i.lastObservedAt, ...i.facts, attention: i.attention.map((a) => a.code) })),
       missingSystems: EXPECTED_SYSTEMS.filter(([system]) => !m.items.some((i) => i.sourceSystem === system)).map(([system, holds]) => ({ system, holds })),
     };
   }
@@ -367,6 +374,14 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
     if (item.currency === 'overdue') flag(item, 'overdue', 'its source is past its expected interval', 'a collection within the interval');
     // Gone from its source: its last state is history, not a condition to report now. Ledger records are history by nature.
     if (item.currency === 'not-seen' && item.kind !== 'deployment') continue;
+    if (item.kind === 'recovery') {
+      if (f.outcome === 'failed') flag(item, 'recovery-failed', f.failed?.length ? `failed: ${f.failed.join(', ')}` : 'the job reported failure', 'succeeded');
+      // Age when last looked at, not now: a silent collector is reported as overdue, not as a late backup.
+      const age = (Date.parse(item.lastObservedAt) - Date.parse(f.performedAt)) / 3_600_000;
+      if (age > RECOVERY_MAX_HOURS[f.stage]) flag(item, 'recovery-late', `last ${f.performedAt}`, `one within ${RECOVERY_MAX_HOURS[f.stage]} hours`);
+      if (f.stage === 'local-backup' && !byId.has(`recovery:${item.host}/off-host-copy`)) flag(item, 'no-off-host-copy', 'no copy off this host has been reported', 'a copy elsewhere');
+      if (f.stage === 'restore-drill' && f.booted + f.files > 0) flag(item, 'restore-unproven', `${f.verified} verified, ${f.booted} started only, ${f.files} unpacked only`, 'every service verified');
+    }
     if (item.kind === 'runtime' && f.type === 'container') {
       if (f.state !== 'running') flag(item, 'not-running', `state ${f.state}`);
       else if (f.health === 'unhealthy') flag(item, 'unhealthy', f.healthFailure === 'timeout' ? 'its health check timed out' : 'its health check failed', 'the check succeeds');
@@ -478,6 +493,7 @@ function factsOf(d) {
     case 'workflow': return { name: d.name, conclusion: d.run?.conclusion, status: d.run?.status, commit: d.run?.commit, startedAt: d.run?.startedAt, url: d.run?.url };
     case 'build': return { ledger: d.ledger, releaseId: d.releaseId, commit: d.commit, artifacts: d.artifacts.length };
     case 'deployment': return { ledger: d.ledger, releaseId: d.releaseId, service: d.target.service, outcome: d.outcome, startedAt: d.startedAt, finishedAt: d.finishedAt, restoredReleaseId: d.restoredReleaseId };
+    case 'recovery': return { stage: d.name, outcome: d.outcome, performedAt: d.performedAt, stamp: d.stamp, bytes: d.bytes, seconds: d.seconds, items: d.items, failed: d.failed, verified: d.verified, booted: d.booted, files: d.files, copy: d.copy, secretsIncluded: d.secretsIncluded };
     case 'host': return { os: d.os, kernel: d.kernel, arch: d.arch, cpus: d.cpus, memoryBytes: d.memoryBytes };
     case 'runtime': return { type: d.type, name: d.name, state: d.state, health: d.health, restartCount: d.restartCount, startedAt: d.startedAt, image: d.image, imageId: d.imageId, configDigest: d.configDigest, healthCheck: d.healthCheck, healthFailure: d.healthFailure, project: d.project, commit: d.commit, ports: d.ports };
     case 'route': return {

@@ -27,9 +27,14 @@ const EVENT_EVIDENCED_KINDS = Object.freeze(['product', 'product-version', 'repo
  * `release` and `workflow` are what a source authority says *about a repository*: they name it in `repository`, so they
  * share its subject (`subjectOf`) and its publisher, and may be submitted before or after the repository's own record.
  */
-export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment', 'host', 'runtime', 'route']);
+export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment', 'host', 'runtime', 'route', 'recovery']);
 /** The kinds that name the host they were observed on, which is therefore their subject. */
-export const HOST_SCOPED_KINDS = Object.freeze(['runtime', 'route']);
+export const HOST_SCOPED_KINDS = Object.freeze(['runtime', 'route', 'recovery']);
+/**
+ * The stages of a host's recovery evidence. Each is its own statement: a set being written says nothing about a copy off
+ * the host, and neither says anything about a restore. The registry holds what a job reported, never a backup.
+ */
+export const RECOVERY_STAGES = Object.freeze(['local-backup', 'off-host-copy', 'restore-drill']);
 /** The kinds that name their repository, which is therefore their subject. */
 export const REPOSITORY_SCOPED_KINDS = Object.freeze(['release', 'workflow', 'build', 'deployment']);
 export const RELATIONSHIP_KIND = 'relationship';
@@ -194,6 +199,7 @@ export function registryIdOf(document) {
     case 'host': return `host:${document.name}`;
     case 'runtime': return `runtime:${hostName(document.host)}/${document.type}/${document.name}`;
     case 'route': return `route:${hostName(document.host)}/${document.router}/${document.name}`;
+    case 'recovery': return `recovery:${hostName(document.host)}/${document.name}`;
     case 'relationship': return `relationship:${document.type}:${digestOf([document.from, document.to]).slice('sha256:'.length, 'sha256:'.length + 16)}`;
     default: return null;
   }
@@ -244,6 +250,10 @@ export function isRegistryId(id, kinds = [...KINDS, 'event']) {
       return slash > 0 && SLUG.test(rest.slice(0, slash)) && IDENTIFIER.test(rest.slice(slash + 1)) && rest.length - slash - 1 <= LIMITS.identifier;
     }
     case 'host': return SLUG.test(rest);
+    case 'recovery': {
+      const [host, stage, ...more] = rest.split('/');
+      return SLUG.test(host) && RECOVERY_STAGES.includes(stage) && more.length === 0;
+    }
     case 'runtime':
     case 'route': {
       const [host, scope, ...name] = rest.split('/');
@@ -528,6 +538,25 @@ ENTITIES.host = {
     c.label(d.arch, '/arch');
     c.integer(d.cpus, '/cpus', 1);
     c.integer(d.memoryBytes, '/memoryBytes', 1);
+  },
+};
+
+ENTITIES.recovery = {
+  members: ['host', 'name', 'outcome', 'performedAt', 'stamp', 'bytes', 'seconds', 'items', 'failed', 'verified', 'booted', 'files', 'copy', 'secretsIncluded'],
+  required: ['host', 'name', 'outcome', 'performedAt'],
+  check(c, d) {
+    c.registryId(d.host, '/host', ['host']);
+    c.oneOf(d.name, '/name', RECOVERY_STAGES);
+    c.oneOf(d.outcome, '/outcome', ['succeeded', 'failed']);
+    c.timestamp(d.performedAt, '/performedAt');
+    c.label(d.stamp, '/stamp');
+    for (const count of ['bytes', 'seconds', 'items', 'verified', 'booted', 'files']) c.integer(d[count], `/${count}`, 0);
+    if (d.failed !== undefined) {
+      if (!Array.isArray(d.failed) || d.failed.length > 64) c.add('registry.array.invalid', '/failed', 'must be an array of at most 64 names');
+      else d.failed.forEach((n, i) => c.label(n, `/failed/${i}`));
+    }
+    if (d.copy !== undefined) c.oneOf(d.copy, '/copy', ['local', 'offsite']);
+    c.boolean(d.secretsIncluded, '/secretsIncluded');
   },
 };
 
