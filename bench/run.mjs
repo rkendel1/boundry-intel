@@ -28,7 +28,8 @@ import { createFeltDB } from '@feltdb/core';
 import { digestOf } from '@appport/protocol';
 
 import { prepare } from '../src/application.mjs';
-import { KnowledgeReader, KnowledgeStore, RANKING, ingestArtifact, ingestRepository, renderContext } from '../src/knowledge/index.mjs';
+import { KnowledgeReader, KnowledgeStore, RANKING, ingestArtifact, ingestRepository, listTree, renderContext } from '../src/knowledge/index.mjs';
+import { gradeAnswer } from './grade.mjs';
 import { complete, systemPrompts, grade, loadDataset, parseModel, retrievalScore, verifyArtifacts, verifyDataset } from './lib.mjs';
 
 const { values } = parseArgs({
@@ -47,6 +48,26 @@ const { values } = parseArgs({
   },
 });
 if (!values.source || !values.dataset) throw new Error('--source <git checkout of the dataset repository> and --dataset <eval set JSON> are required');
+
+/** grade/2 dimensions over rows, each reported on its own denominator. */
+function summariseV2(rows) {
+  const graded = rows.filter((r) => r.v2);
+  const absentTasks = graded.filter((r) => r.v2.abstained !== null || dataset.tasks.find((t) => t.id === r.taskId)?.absent);
+  const factTasks = graded.filter((r) => !dataset.tasks.find((t) => t.id === r.taskId)?.absent);
+  const conflictTasks = graded.filter((r) => r.v2.conflictDisclosed !== null);
+  const cites = graded.filter((r) => r.v2.attribution.cited.length > 0);
+  return {
+    passed: graded.filter((r) => r.v2.pass).length,
+    graded: graded.length,
+    correct: `${factTasks.filter((r) => r.v2.correct).length}/${factTasks.length}`,
+    answersWithUnsupportedClaims: `${graded.filter((r) => r.v2.unsupported.length).length}/${graded.length}`,
+    correctOnAbsentTasks: `${absentTasks.filter((r) => r.v2.pass).length}/${absentTasks.length}`,
+    conflictDisclosed: `${conflictTasks.filter((r) => r.v2.conflictDisclosed).length}/${conflictTasks.length}`,
+    citingAnswers: `${cites.length}/${graded.length}`,
+    citingAnswersWithInvalidPaths: `${cites.filter((r) => r.v2.attribution.invalid.length).length}/${cites.length}`,
+    citingAnswersCitingEvidence: `${cites.filter((r) => r.v2.attribution.supporting).length}/${cites.length}`,
+  };
+}
 
 const phases = {};
 let mark = Date.now();
@@ -76,6 +97,10 @@ try {
   });
   for (const a of artifacts) await ingestArtifact(store, { ...a, repository: dataset.repository });
   phase('ingest');
+  // What exists, for attribution: every path in the commit's tree and every file of an ingested artifact.
+  const knownPaths = new Set((await listTree(resolve(values.source), dataset.commit)).map((f) => f.path));
+  const artifactPaths = new Set();
+  for (const a of await store.listArtifacts()) for (const f of await store.artifactFiles(a.artifactId)) artifactPaths.add(f.path);
   const reader = new KnowledgeReader(store, { sourceDir: () => resolve(values.source) });
   const repository = `${dataset.repository.owner}/${dataset.repository.name}`;
 
@@ -112,7 +137,9 @@ try {
               out = { text: null, error: error.message, usage: null, latencyMs: null };
             }
             const g = out.text === null ? { pass: false, groups: task.expect.map(() => 0), forbidden: [], coverage: 0 } : grade(task, out.text);
-            results.push({ model: model.spec, servedModel: out.servedModel ?? null, condition, taskId: task.id, sample, category: task.category, contextDigest: condition === 'knowledge' ? ctx.digest : null, answer: out.text, error: out.error ?? null, ...g, usage: out.usage, latencyMs: out.latencyMs });
+            // Both graders, side by side: /1 keeps earlier results comparable; /2 is the evidence-based grade.
+            const v2 = out.text === null ? null : gradeAnswer(task, out.text, { knownPaths, artifactPaths });
+            results.push({ model: model.spec, servedModel: out.servedModel ?? null, condition, taskId: task.id, sample, category: task.category, contextDigest: condition === 'knowledge' ? ctx.digest : null, answer: out.text, error: out.error ?? null, ...g, v2, usage: out.usage, latencyMs: out.latencyMs });
             process.stderr.write(`${model.spec} ${condition} ${task.id}#${sample} ${g.pass ? 'PASS' : 'fail'}${out.error ? ` (${out.error.slice(0, 80)})` : ''}\n`);
           }
         }
@@ -124,6 +151,7 @@ try {
           tasks: rows.length,
           passedPerSample: perSample,
           meanCoverage: rows.reduce((s, r) => s + r.coverage, 0) / rows.length,
+          v2: summariseV2(rows),
           errors: rows.filter((r) => r.error).length,
           promptTokens: rows.reduce((s, r) => s + (r.usage?.prompt_tokens ?? 0), 0),
           completionTokens: rows.reduce((s, r) => s + (r.usage?.completion_tokens ?? 0), 0),

@@ -16,6 +16,21 @@ node bench/run.mjs --source <checkout> --dataset <eval set JSON> --subject <name
 node bench/training/generate.mjs --source <checkout> --owner <owner> --name <repo> --commit <sha> --holdout <eval set JSON> --out <file.jsonl>
 ```
 
+Also:
+
+```bash
+# retrieval quality without a model: hit@k, MRR, completeness, support, budget survival, paraphrase agreement, stability
+node bench/retrieval.mjs --source <checkout> --dataset <retrieval or eval set JSON> [--artifacts …] [--out record.json]
+# re-grade stored answers with boundry.grade/2 (no model calls)
+node bench/regrade.mjs --run <record.json> --dataset <eval set JSON> --source <checkout> [--artifact-paths paths.json]
+```
+
+Grading: each answer gets `boundry.grade/1` (expect/forbid, kept so earlier results stay comparable) and
+`boundry.grade/2` (`grade.mjs`): correctness, unsupported claims, abstention, attribution and conflict disclosure, each on
+its own denominator. Tasks may declare `absent: { subject, valuePattern }` (what an invented answer looks like; any
+abstention passes) and `conflict: { mustMention }`. Validate any grader change against hand-adjudicated answers it was
+not developed on before relying on it.
+
 ## Method
 
 1. **Verify the dataset**: every task's `verify` evidence (path + exact string at the pinned commit) must hold in git, or

@@ -289,18 +289,19 @@ redeployed, the live service answers 404 on these routes.
 the read surface and reading production for the first time is written up as a single task with stop conditions and a
 rollback: [`runbooks/deploy-and-verify-read-surface.md`](runbooks/deploy-and-verify-read-surface.md).
 
-## 12. Boundry knowledge (application contract versions 2 and 3)
+## 12. Boundry knowledge (application contract versions 2 to 4)
 
 Boundry knowledge (`src/knowledge/`, README "Boundry knowledge") adds three collections to the one application contract
 (version 2), and two more for release artifacts (version 3). Nothing earlier changes: every earlier collection, field and
-index is identical, so a version 1 or 2 store evolves to 3 on start. Release artifacts are ingested with
+index is identical, so a version 1 or 2 store evolves on start. Version 4 adds test runs, test results and ingestion
+attempts. Release artifacts are ingested with
 `npm run knowledge -- artifact --package <name>@<version> --repository <owner>/<name> --package-dir <dir>`, which needs
 outbound HTTPS to `registry.npmjs.org`.
 
 | Step | What | Why |
 |---|---|---|
 | Back up first | `scripts/backup.sh`, then `scripts/verify-backup.mjs` | contract evolution is not reversible in place |
-| Embedded store | nothing to do: `prepare(db)` evolves an existing version 1 or 2 store to version 3 on start (tested in `test/knowledge.test.mjs`) | the process governs a local store |
+| Embedded store | nothing to do: `prepare(db)` evolves an existing version 1, 2 or 3 store to version 4 on start (tested in `test/knowledge.test.mjs`) | the process governs a local store |
 | Managed authority | publish and promote the regenerated `boundry-intel.contract.json` (§6) before deploying the new process | an authority enforces only a published contract |
 | Git | the image installs `git` (Dockerfile); mount read-only git mirrors of the repositories to serve and name them in `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` | ingestion and excerpts read git objects |
 | Ingest | `npm run knowledge -- sync --config <sources file> --data <store>` against the same store, or `ingest --dir … --repository owner/name` | no schedule exists yet; scheduling is future work |

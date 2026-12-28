@@ -8,6 +8,16 @@
  * | `knowledge_units`      | (repository, path, blob, extractor, n)    | located, extracted statements about one blob              |
  * | `knowledge_artifacts`  | (registry, package, version)              | a published release: integrity, where it maps in the repo |
  * | `knowledge_artifact_files` | (artifact, path)                      | each shipped file's git-style blob id and identifiers     |
+ * | `knowledge_test_runs`  | one recorded test execution               | repository, commit, command, environment, times, counts   |
+ * | `knowledge_test_results` | (run, file, line, name)                 | one test's outcome in that run                            |
+ * | `knowledge_ingestions` | one ingestion attempt                     | started, finished, status (ingested/unchanged/failed)     |
+ *
+ * **Test results are execution evidence, tied to a commit.** A run is recorded only from a clean checkout, with the
+ * command, the environment and each test's identity (file, line, name) and status. Nothing promotes "a test names it"
+ * to "it passed" without such a run at the same commit.
+ *
+ * **Attempts are recorded, successes and failures alike**, so coverage and freshness are observed facts: what was
+ * tried, when, and how it ended — not an inference from a command that once exited 0.
  *
  * **Release is evidence of its own kind.** A repository commit says what is implemented; a published artifact says what
  * shipped. Artifact files are recorded by blob id (the same id git gives the same bytes), so "this file shipped in
@@ -31,6 +41,9 @@ export const KNOWLEDGE_COLLECTIONS = Object.freeze({
   units: 'knowledge_units',
   artifacts: 'knowledge_artifacts',
   artifactFiles: 'knowledge_artifact_files',
+  testRuns: 'knowledge_test_runs',
+  testResults: 'knowledge_test_results',
+  ingestions: 'knowledge_ingestions',
 });
 
 const optional = (make) => make({ required: false, nullable: true });
@@ -124,6 +137,56 @@ export const KNOWLEDGE_COLLECTION_SPEC = Object.freeze({
     },
     indexes: [{ name: 'artifact_files_by_artifact', fields: ['artifactId'] }],
   },
+  [KNOWLEDGE_COLLECTIONS.testRuns]: {
+    fields: {
+      runId: required(field.string),
+      repositoryId: required(field.string),
+      commit: required(field.string),
+      command: required(field.string),
+      reporter: required(field.string),
+      environment: required(field.json),
+      startedAt: required(field.string),
+      finishedAt: required(field.string),
+      exitCode: optional(field.integer),
+      counts: required(field.json),
+      droppedResults: required(field.integer),
+      recordedAt: required(field.string),
+      recordedBy: required(field.string),
+    },
+    unique: [['runId']],
+    indexes: [
+      { name: 'test_runs_by_id', fields: ['runId'] },
+      { name: 'test_runs_by_repository', fields: ['repositoryId'] },
+    ],
+  },
+  [KNOWLEDGE_COLLECTIONS.testResults]: {
+    fields: {
+      runId: required(field.string),
+      file: required(field.string),
+      line: optional(field.integer),
+      name: required(field.string),
+      nesting: required(field.integer),
+      status: required(field.string),
+      durationMs: optional(field.number),
+    },
+    indexes: [{ name: 'test_results_by_run', fields: ['runId'] }],
+  },
+  [KNOWLEDGE_COLLECTIONS.ingestions]: {
+    fields: {
+      attemptId: required(field.string),
+      repositoryId: required(field.string),
+      rev: required(field.string),
+      commit: optional(field.string),
+      startedAt: required(field.string),
+      finishedAt: required(field.string),
+      status: required(field.string),
+      snapshotId: optional(field.string),
+      error: optional(field.string),
+      extracted: optional(field.integer),
+      reused: optional(field.integer),
+    },
+    indexes: [{ name: 'ingestions_by_repository', fields: ['repositoryId'] }],
+  },
 });
 
 const PAGE = 1000;
@@ -140,6 +203,9 @@ const fileRecordKey = (snapshotId, path) => `kp_${hex([snapshotId, path])}`;
 const unitKey = (fileKey, ordinal) => `ku_${hex([fileKey, ordinal])}`;
 const artifactKey = (artifactId) => `ka_${hex([artifactId])}`;
 const artifactFileKey = (artifactId, path) => `kaf_${hex([artifactId, path])}`;
+const testRunKey = (runId) => `ktr_${hex([runId])}`;
+const testResultKey = (runId, i) => `kts_${hex([runId, i])}`;
+const ingestionKey = (attemptId) => `kin_${hex([attemptId])}`;
 /** `npm:<package>@<version>`. */
 export const artifactIdOf = (registry, packageName, version) => `${registry}:${packageName}@${version}`;
 
@@ -216,16 +282,25 @@ export class KnowledgeStore {
    * completeness marker. Files are written in bounded transactions; a crash between them leaves orphan file rows under
    * a snapshot id that does not exist, which a retry overwrites idempotently and no reader ever sees.
    */
-  async putSnapshot(snapshot, files) {
+  async putSnapshot(snapshot, files, { replaces = null } = {}) {
     for (let i = 0; i < files.length; i += 500) {
       await this.#db.transaction(async (tx) => {
         const c = tx.collection(KNOWLEDGE_COLLECTIONS.files);
         for (const f of files.slice(i, i + 500)) c.set(fileRecordKey(snapshot.snapshotId, f.path), { snapshotId: snapshot.snapshotId, ...f });
       });
     }
+    // A new snapshot is inserted once. A snapshot re-extracted by a newer extractor replaces the record it read, under
+    // compare-and-set on that record's version: a concurrent writer is refused, never silently overwritten.
     await this.#db.transaction(async (tx) => {
-      tx.collection(KNOWLEDGE_COLLECTIONS.snapshots).insert(snapshot, snapshotKey(snapshot.snapshotId), { requireAbsent: true });
+      const c = tx.collection(KNOWLEDGE_COLLECTIONS.snapshots);
+      if (replaces) c.set(snapshotKey(snapshot.snapshotId), snapshot, { expectedVersion: replaces.__version });
+      else c.insert(snapshot, snapshotKey(snapshot.snapshotId), { requireAbsent: true });
     });
+  }
+
+  /** The stored snapshot record with its FeltDB version, for compare-and-set replacement. */
+  async getSnapshotRecord(snapshotId) {
+    return (await this.#db.collection(KNOWLEDGE_COLLECTIONS.snapshots).get(snapshotKey(snapshotId))) ?? null;
   }
 
   /**
@@ -269,6 +344,42 @@ export class KnowledgeStore {
 
   async artifactFiles(artifactId) {
     return (await findAll(this.#db, KNOWLEDGE_COLLECTIONS.artifactFiles, { artifactId })).map(strip);
+  }
+
+  /** Results first, the run record last: a run that exists is complete. */
+  async putTestRun(run, results) {
+    for (let i = 0; i < results.length; i += 500) {
+      await this.#db.transaction(async (tx) => {
+        const c = tx.collection(KNOWLEDGE_COLLECTIONS.testResults);
+        results.slice(i, i + 500).forEach((r, k) => c.set(testResultKey(run.runId, i + k), { runId: run.runId, ...r }));
+      });
+    }
+    await this.#db.transaction(async (tx) => {
+      tx.collection(KNOWLEDGE_COLLECTIONS.testRuns).insert(run, testRunKey(run.runId), { requireAbsent: true });
+    });
+  }
+
+  /** Complete test runs, optionally of one repository, newest finish first. */
+  async listTestRuns({ repositoryId } = {}) {
+    const rows = await findAll(this.#db, KNOWLEDGE_COLLECTIONS.testRuns, repositoryId ? { repositoryId } : {}, 10_000);
+    return rows.map(strip).sort((a, b) => (a.finishedAt < b.finishedAt ? 1 : a.finishedAt > b.finishedAt ? -1 : a.runId < b.runId ? -1 : 1));
+  }
+
+  async testResults(runId) {
+    return (await findAll(this.#db, KNOWLEDGE_COLLECTIONS.testResults, { runId })).map(strip);
+  }
+
+  /** One ingestion attempt, written when it ends, whatever its outcome. */
+  async recordIngestion(attempt) {
+    await this.#db.transaction(async (tx) => {
+      tx.collection(KNOWLEDGE_COLLECTIONS.ingestions).insert(attempt, ingestionKey(attempt.attemptId), { requireAbsent: true });
+    });
+  }
+
+  /** Ingestion attempts, optionally of one repository, newest first. */
+  async listIngestions({ repositoryId } = {}) {
+    const rows = await findAll(this.#db, KNOWLEDGE_COLLECTIONS.ingestions, repositoryId ? { repositoryId } : {}, 50_000);
+    return rows.map(strip).sort((a, b) => (a.finishedAt < b.finishedAt ? 1 : a.finishedAt > b.finishedAt ? -1 : a.attemptId < b.attemptId ? -1 : 1));
   }
 
   /** Every unit that belongs to a snapshot: the units of exactly the (path, blob) pairs its file map names. */

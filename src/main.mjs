@@ -124,7 +124,10 @@ export async function main() {
     readiness,
     service: { name: 'boundry-intel', version, startedAt, storage: describeConfig(config).storage },
   });
-  const knowledge = new KnowledgeReader(new KnowledgeStore(db), { sourceDir: (id) => sourceDirs.get(id) ?? null });
+  // Expected repositories: those the knowledge sources configuration names, and those the registry records.
+  const registryForCoverage = new RegistryStore(db);
+  const expected = async () => [...sourceDirs.keys(), ...(await registryForCoverage.list({ kind: 'repository' }).then((r) => r.records.map((x) => x.id)).catch(() => []))];
+  const knowledge = new KnowledgeReader(new KnowledgeStore(db), { sourceDir: (id) => sourceDirs.get(id) ?? null, expected });
   const application = createIntelApplication(inspector, {
     version,
     knowledge,

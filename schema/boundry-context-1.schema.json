@@ -416,6 +416,130 @@
                   }
                 }
               }
+            },
+            "runs": {
+              "type": "array",
+              "description": "Files a package script runs (boundry.process/1), with each file's own stated purpose.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "summary"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "runBy": {
+              "type": "array",
+              "description": "Package scripts that run this file.",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fileSummary": {
+              "type": "string",
+              "description": "The stated purpose of the file this finding is in (its leading comment), when the finding is a unit inside it."
+            },
+            "tests": {
+              "type": "object",
+              "required": [
+                "scope",
+                "runs"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "enum": [
+                    "own",
+                    "files-naming-it"
+                  ]
+                },
+                "result": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "skipped",
+                    "todo"
+                  ]
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "path",
+                      "passed",
+                      "failed",
+                      "skipped",
+                      "todo"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "passed": {
+                        "type": "integer"
+                      },
+                      "failed": {
+                        "type": "integer"
+                      },
+                      "skipped": {
+                        "type": "integer"
+                      },
+                      "todo": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                },
+                "runs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "runId",
+                      "commit",
+                      "command",
+                      "finishedAt",
+                      "exitCode",
+                      "environment"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "runId": {
+                        "type": "string"
+                      },
+                      "commit": {
+                        "type": "string"
+                      },
+                      "command": {
+                        "type": "string"
+                      },
+                      "finishedAt": {
+                        "type": "string"
+                      },
+                      "exitCode": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "environment": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -477,9 +601,15 @@
             },
             "tested": {
               "enum": [
+                "unknown",
+                "exists",
                 "named",
-                "unknown"
-              ]
+                "executed",
+                "passed",
+                "failed",
+                "stale"
+              ],
+              "description": "From recorded test runs only. passed/failed/executed: results at this snapshot's commit; stale: results only at other commits; named: test files name it, never run; exists: a test never run; unknown: no test names it."
             },
             "released": {
               "anyOf": [
