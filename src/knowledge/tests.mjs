@@ -11,7 +11,7 @@
  * conclusion is not a per-test result and is not recorded here.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
@@ -41,6 +41,10 @@ export function cleanCommit(dir) {
 /** Parses reporter output (JSON Lines) into results with repository-relative files. */
 export function parseTestEvents(text, dir) {
   const results = [];
+  // The runner reports resolved paths; a checkout reached through a symlink (macOS's /var and /tmp) must still match.
+  let real = dir;
+  try { real = realpathSync(dir); } catch { /* not on this machine: compare as given */ }
+  const within = (file) => { const given = relative(dir, file); return given.startsWith('..') ? relative(real, file) : given; };
   for (const line of String(text).split('\n')) {
     if (!line.trim()) continue;
     let e;
@@ -48,7 +52,7 @@ export function parseTestEvents(text, dir) {
     if (e.schema !== 'boundry.test-event/1' || !STATUSES.has(e.status) || typeof e.name !== 'string') continue;
     let file = e.file ?? '';
     if (file.startsWith('file://')) file = fileURLToPath(file);
-    if (isAbsolute(file)) file = relative(dir, file);
+    if (isAbsolute(file)) file = within(file);
     results.push({ file: file.split('\\').join('/'), line: Number.isInteger(e.line) ? e.line : null, name: e.name.slice(0, 500), nesting: e.nesting ?? 0, status: e.status, durationMs: typeof e.durationMs === 'number' ? e.durationMs : null });
   }
   return results;
