@@ -26,6 +26,7 @@
  * | POST   | `/v1/events`                    | publisher    |
  * | GET    | `/v1/events/:productId/:eventId`| publisher    |
  * | POST   | `/v1/registry`                  | publisher    |
+ * | GET    | `/v1/registry`                  | publisher    |
  * | GET    | `/v1/registry/:registryId`      | publisher    |
  * | POST   | `/v1/publishers`                | operator     |
  * | POST   | `/v1/publishers/:id/revoke`     | operator     |
@@ -53,6 +54,7 @@ import { MAX_BATCH } from './acceptance.mjs';
 import { PUBLISHER_SCOPES, PUBLISHER_SUBJECT_KINDS } from './publishers.mjs';
 import { describeConfig } from './config.mjs';
 import { readerIdentity } from './capabilities.mjs';
+import { subjectOf } from './contract.mjs';
 
 /** Compares two tokens without leaking their length difference through timing. */
 function sameToken(presented, expected) {
@@ -307,6 +309,19 @@ export function createIntelHandler({ config, publishers, events, registry, store
     },
     {
       method: 'GET',
+      path: /^\/v1\/registry$/,
+      handle: async (request) => {
+        if (!registry || !store) throw new RequestError(404, 'NOT_FOUND', 'registry ingestion is not enabled on this service');
+        const key = bearer(request);
+        const publisher = key ? await publishers.authenticate(key) : null;
+        if (!publisher) throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
+        // Every current record about the publisher's subject. `truncated` says the listing is not the whole store.
+        const { records, truncated } = await store.list();
+        return { status: 200, body: { records: records.filter((r) => subjectOf(r.document) === publisher.subject), truncated } };
+      },
+    },
+    {
+      method: 'GET',
       path: /^\/v1\/registry\/([^/]+)$/,
       handle: async (request, [encoded]) => {
         if (!registry || !store) throw new RequestError(404, 'NOT_FOUND', 'registry ingestion is not enabled on this service');
@@ -316,8 +331,8 @@ export function createIntelHandler({ config, publishers, events, registry, store
         if (!publisher) throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
         const id = decodeURIComponent(encoded);
         // Bounded by the same subject binding as writing: a publisher reads back what it may speak about.
-        if (id !== publisher.subject) throw new RequestError(403, 'REGISTRY_SUBJECT_FORBIDDEN', 'a publisher may only read its own subject');
         const record = await store.get(id);
+        if (id !== publisher.subject && !(record && subjectOf(record.document) === publisher.subject)) throw new RequestError(403, 'REGISTRY_SUBJECT_FORBIDDEN', 'a publisher may only read its own subject');
         if (!record) throw new RequestError(404, 'NOT_FOUND', 'nothing is recorded under this id');
         return { status: 200, body: { record, history: await store.history(id), observations: await registry.observations(id) } };
       },

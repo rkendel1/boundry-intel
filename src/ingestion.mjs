@@ -145,6 +145,9 @@ export class RegistryIngestor {
       outcome = await this.#store.assert(document);
     } else if (assertionDigest(current.document) === assertion) {
       outcome = { status: 'unchanged', id: document.id, digest: current.digest, revision: current.revision };
+    } else if (current.document.hostId !== undefined && document.hostId !== undefined && current.document.hostId !== document.hostId) {
+      // The name was reused: GitHub's id says this is another repository, so it must not take over this one's history.
+      return { status: 'rejected', id: document.id, issues: [issue('registry.identity.changed', '/document/hostId', 'the record under this id is a different repository at its host')], current };
     } else if (current.document.provenance.kind !== document.provenance.kind) {
       return { status: 'rejected', id: document.id, issues: [issue('registry.provenance.reclassified', '/document/provenance/kind', `the record is a ${current.document.provenance.kind}; changing its classification is an operator act`)], current };
     } else if (Date.parse(document.provenance.observedAt) <= Date.parse(current.document.provenance.observedAt)) {

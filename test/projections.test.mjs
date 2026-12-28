@@ -129,7 +129,7 @@ test('snapshot: the whole registry as one deterministic document', async () => {
   try {
     await seed(h.store);
     const s = await snapshot(h.store);
-    assert.deepEqual(s.counts, { product: 2, 'product-version': 3, repository: 2, capability: 2, integration: 1, relationship: 12 });
+    assert.deepEqual(s.counts, { product: 2, 'product-version': 3, repository: 2, capability: 2, integration: 1, release: 0, workflow: 0, relationship: 12 });
     assert.deepEqual(s.provenance, { reference: 17, observation: 5 });
     assert.deepEqual(s.records.map((r) => r.id), [...s.records.map((r) => r.id)].sort());
     assert.equal(JSON.stringify(await snapshot(h.store)), JSON.stringify(s));
