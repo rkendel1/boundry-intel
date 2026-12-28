@@ -317,7 +317,13 @@ export function createIntelHandler({ config, publishers, events, registry, store
         if (!publisher) throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
         // Every current record about the publisher's subject. `truncated` says the listing is not the whole store.
         const { records, truncated } = await store.list();
-        return { status: 200, body: { records: records.filter((r) => subjectOf(r.document) === publisher.subject), truncated } };
+        // `lastObservedAt` is what tells a record still being seen from one that no longer is: absence deletes nothing.
+        const mine = [];
+        for (const record of records.filter((r) => subjectOf(r.document) === publisher.subject)) {
+          const [latest] = await registry.observations(record.id, { limit: 1 });
+          mine.push({ ...record, lastObservedAt: latest?.observedAt ?? null });
+        }
+        return { status: 200, body: { records: mine, truncated } };
       },
     },
     {

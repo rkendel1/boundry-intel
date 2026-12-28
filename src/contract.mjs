@@ -27,7 +27,9 @@ const EVENT_EVIDENCED_KINDS = Object.freeze(['product', 'product-version', 'repo
  * `release` and `workflow` are what a source authority says *about a repository*: they name it in `repository`, so they
  * share its subject (`subjectOf`) and its publisher, and may be submitted before or after the repository's own record.
  */
-export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment']);
+export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment', 'host', 'runtime', 'route']);
+/** The kinds that name the host they were observed on, which is therefore their subject. */
+export const HOST_SCOPED_KINDS = Object.freeze(['runtime', 'route']);
 /** The kinds that name their repository, which is therefore their subject. */
 export const REPOSITORY_SCOPED_KINDS = Object.freeze(['release', 'workflow', 'build', 'deployment']);
 export const RELATIONSHIP_KIND = 'relationship';
@@ -86,6 +88,13 @@ export const RUN_CONCLUSIONS = Object.freeze(['success', 'failure', 'neutral', '
  * the deployed software is healthy now.
  */
 export const DEPLOYMENT_OUTCOMES = Object.freeze(['committed', 'noop_verified', 'refused', 'failed', 'rolled_back', 'rollback_failed', 'aborted_first_install', 'restored', 'restore_failed', 'incomplete']);
+export const RUNTIME_TYPES = Object.freeze(['container', 'unit']);
+/** A container's or systemd unit's own state word. */
+export const RUNTIME_STATES = Object.freeze(['created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead', 'active', 'inactive', 'activating', 'deactivating', 'failed', 'reloading']);
+export const RUNTIME_HEALTH = Object.freeze(['healthy', 'unhealthy', 'starting']);
+/** As a router reports a route: what its own check says, which may be no more than an open port. */
+export const ROUTE_HEALTH = Object.freeze(['healthy', 'degraded', 'down', 'pending', 'disabled']);
+export const CERTIFICATE_STATES = Object.freeze(['valid', 'expired', 'renewal-failing', 'failed', 'pending']);
 export const PACKAGE_REGISTRIES = Object.freeze(['npm']);
 export const INTEGRATION_KINDS = Object.freeze(['github-app', 'webhook', 'service', 'agent', 'dashboard', 'operator', 'other']);
 /** As in `boundry.event/1` `actor.principal.type`. */
@@ -94,7 +103,7 @@ export const PRINCIPAL_TYPES = Object.freeze(['user', 'service', 'device', 'appl
 /** Provenance. `reference` points at an authority and must say where; `observation` is Boundry's own record. */
 export const PROVENANCE_KINDS = Object.freeze(['reference', 'observation']);
 export const AUTHORITY_SYSTEMS = Object.freeze(['github', 'npm', 'product-repository', 'product-manifest', 'boundry-ci']);
-export const OBSERVER_SYSTEMS = Object.freeze(['boundry.event', 'operator', 'integration']);
+export const OBSERVER_SYSTEMS = Object.freeze(['boundry.event', 'operator', 'integration', 'host', 'edge']);
 export const SOURCE_SYSTEMS = Object.freeze([...AUTHORITY_SYSTEMS, ...OBSERVER_SYSTEMS]);
 export const ASSERTER_TYPES = Object.freeze(['operator', 'integration', 'product', 'job']);
 
@@ -131,6 +140,8 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const SLUG = /^[a-z][a-z0-9-]{1,63}$/;
 const REPOSITORY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+/** Container, unit and route names: no separator the id uses. */
+const RUNTIME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$/;
 const REPOSITORY_FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const CAPABILITY_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const SCOPE = /^[a-z][a-z0-9_.:-]{0,63}$/;
@@ -158,11 +169,15 @@ const utf8 = (s) => new TextEncoder().encode(s).length;
  * | workflow          | `workflow:<host>/<owner>/<name>#<workflowId>`       |
  * | build             | `build:<ledger>/<releaseId>`                        |
  * | deployment        | `deployment:<ledger>/<deploymentId>`                |
+ * | host              | `host:<name>`                                       |
+ * | runtime           | `runtime:<host>/<type>/<name>`                      |
+ * | route             | `route:<host>/<router>/<name>`                      |
  * | relationship      | `relationship:<type>:<digest16 of [from, to]>`      |
  *
  * An ecosystem event is referenced, never stored, as `event:<productId>:<eventId>` (the `boundry.event/1` identity
  * `(product.id, id)`).
  */
+const hostName = (id) => String(id).slice('host:'.length);
 const repositoryPath = (id) => String(id).slice('repository:'.length);
 
 export function registryIdOf(document) {
@@ -176,6 +191,9 @@ export function registryIdOf(document) {
     case 'workflow': return `workflow:${repositoryPath(document.repository)}#${document.workflowId}`;
     case 'build': return `build:${document.ledger}/${document.releaseId}`;
     case 'deployment': return `deployment:${document.ledger}/${document.deploymentId}`;
+    case 'host': return `host:${document.name}`;
+    case 'runtime': return `runtime:${hostName(document.host)}/${document.type}/${document.name}`;
+    case 'route': return `route:${hostName(document.host)}/${document.router}/${document.name}`;
     case 'relationship': return `relationship:${document.type}:${digestOf([document.from, document.to]).slice('sha256:'.length, 'sha256:'.length + 16)}`;
     default: return null;
   }
@@ -224,6 +242,12 @@ export function isRegistryId(id, kinds = [...KINDS, 'event']) {
     case 'deployment': {
       const slash = rest.indexOf('/');
       return slash > 0 && SLUG.test(rest.slice(0, slash)) && IDENTIFIER.test(rest.slice(slash + 1)) && rest.length - slash - 1 <= LIMITS.identifier;
+    }
+    case 'host': return SLUG.test(rest);
+    case 'runtime':
+    case 'route': {
+      const [host, scope, ...name] = rest.split('/');
+      return SLUG.test(host) && (kind === 'route' ? SLUG.test(scope ?? '') : RUNTIME_TYPES.includes(scope)) && name.length === 1 && RUNTIME_NAME.test(name[0]);
     }
     case 'relationship': {
       const sep = rest.indexOf(':');
@@ -494,6 +518,75 @@ ENTITIES.deployment = {
   },
 };
 
+ENTITIES.host = {
+  members: ['name', 'os', 'kernel', 'arch', 'cpus', 'memoryBytes'],
+  required: ['name'],
+  check(c, d) {
+    c.pattern(d.name, '/name', SLUG, 64, 'registry.host.invalid', 'must be a lowercase host name');
+    c.label(d.os, '/os');
+    c.label(d.kernel, '/kernel');
+    c.label(d.arch, '/arch');
+    c.integer(d.cpus, '/cpus', 1);
+    c.integer(d.memoryBytes, '/memoryBytes', 1);
+  },
+};
+
+ENTITIES.runtime = {
+  members: ['host', 'type', 'name', 'state', 'health', 'restartCount', 'startedAt', 'image', 'imageId', 'commit', 'project', 'ports'],
+  required: ['host', 'type', 'name', 'state'],
+  check(c, d) {
+    c.registryId(d.host, '/host', ['host']);
+    c.oneOf(d.type, '/type', RUNTIME_TYPES);
+    c.pattern(d.name, '/name', RUNTIME_NAME, LIMITS.identifier, 'registry.runtime.invalid', 'must be a container or unit name');
+    c.oneOf(d.state, '/state', RUNTIME_STATES);
+    c.oneOf(d.health, '/health', RUNTIME_HEALTH);
+    c.integer(d.restartCount, '/restartCount', 0);
+    c.timestamp(d.startedAt, '/startedAt');
+    c.label(d.image, '/image', LIMITS.locator);
+    c.pattern(d.imageId, '/imageId', DIGEST, 71, 'registry.digest.invalid', 'must be a sha256 digest');
+    // Only what the artifact itself states (an image revision label), never a guess from its tag.
+    c.pattern(d.commit, '/commit', COMMIT, 64, 'registry.commit.invalid', 'must be a hexadecimal commit id');
+    c.label(d.project, '/project');
+    if (d.ports !== undefined) {
+      if (!Array.isArray(d.ports) || d.ports.length > 32) c.add('registry.array.invalid', '/ports', 'must be an array of at most 32 published ports');
+      else d.ports.forEach((p, i) => c.integer(p, `/ports/${i}`, 1));
+    }
+  },
+};
+
+ENTITIES.route = {
+  members: ['host', 'router', 'name', 'enabled', 'domains', 'path', 'upstreams', 'health', 'https', 'certificates'],
+  required: ['host', 'router', 'name', 'enabled', 'domains'],
+  check(c, d) {
+    c.registryId(d.host, '/host', ['host']);
+    c.pattern(d.router, '/router', SLUG, 64, 'registry.route.invalid', 'must name the router, such as edge');
+    c.pattern(d.name, '/name', RUNTIME_NAME, LIMITS.identifier, 'registry.route.invalid', 'must be a route name');
+    c.boolean(d.enabled, '/enabled');
+    c.label(d.path, '/path');
+    const array = (value, pointer, max, each) => {
+      if (value === undefined) return;
+      if (!Array.isArray(value) || value.length > max) c.add('registry.array.invalid', pointer, `must be an array of at most ${max} items`);
+      else value.forEach((v, i) => each(v, `${pointer}/${i}`));
+    };
+    array(d.domains, '/domains', 32, (v, p) => c.label(v, p));
+    array(d.upstreams, '/upstreams', 16, (u, p) => {
+      if (!c.object(u, p, ['url', 'check', 'healthy'], ['url'])) return;
+      c.label(u.url, `${p}/url`, LIMITS.locator);
+      c.label(u.check, `${p}/check`);
+      c.boolean(u.healthy, `${p}/healthy`);
+    });
+    c.oneOf(d.health, '/health', ROUTE_HEALTH);
+    c.oneOf(d.https, '/https', ['ok', 'off', 'pending', 'failed']);
+    array(d.certificates, '/certificates', 32, (cert, p) => {
+      if (!c.object(cert, p, ['domain', 'state', 'issuer', 'notAfter'], ['domain', 'state'])) return;
+      c.label(cert.domain, `${p}/domain`);
+      c.oneOf(cert.state, `${p}/state`, CERTIFICATE_STATES);
+      c.label(cert.issuer, `${p}/issuer`);
+      c.timestamp(cert.notAfter, `${p}/notAfter`);
+    });
+  },
+};
+
 /**
  * Attribute checks, by attribute name. The name is global across relationship types, so a name means one thing
  * everywhere: `status` is a registration status (an entity's own `/status` is checked by its kind, not here).
@@ -628,10 +721,11 @@ export function assertionDigest(document) {
 
 /**
  * The registry id a document speaks about, and therefore who may submit and read it: its `from` for a relationship, its
- * repository for a release, workflow, build or deployment, and otherwise itself.
+ * repository for a release, workflow, build or deployment, its host for a runtime or route, and otherwise itself.
  */
 export function subjectOf(document) {
   if (document?.kind === RELATIONSHIP_KIND) return document.from;
   if (REPOSITORY_SCOPED_KINDS.includes(document?.kind)) return document.repository;
+  if (HOST_SCOPED_KINDS.includes(document?.kind)) return document.host;
   return registryIdOf(document);
 }
