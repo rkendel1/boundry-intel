@@ -403,3 +403,21 @@ test('a host publisher speaks only for its host; something no longer seen is kep
     await s.close();
   }
 });
+
+test('rotating a publisher key keeps the records, their history and their subject', async () => {
+  const s = await serve();
+  try {
+    const old = await s.issue();
+    await s.submit(submission(), old);
+    const next = await s.issue();
+    assert.equal((await s.publishers.revoke(old.slice(4, 16), { revokedBy: 'operator:test' })), true);
+    assert.equal((await s.submit(submission({ observedAt: '2026-12-29T08:00:00Z' }), old)).status, 401);
+    assert.equal((await s.read(old)).status, 401);
+    assert.equal((await s.submit(submission({ observedAt: '2026-12-29T08:00:00Z' }), next)).body.status, 'unchanged');
+    const back = (await s.read(next)).body;
+    assert.equal(back.record.revision, 1);
+    assert.deepEqual(back.observations.map((o) => o.publisherId), [next.slice(4, 16), old.slice(4, 16)], 'what each key submitted stays attributed to it');
+  } finally {
+    await s.close();
+  }
+});
