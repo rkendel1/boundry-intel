@@ -532,7 +532,7 @@ ENTITIES.host = {
 };
 
 ENTITIES.runtime = {
-  members: ['host', 'type', 'name', 'state', 'health', 'restartCount', 'startedAt', 'image', 'imageId', 'commit', 'project', 'ports'],
+  members: ['host', 'type', 'name', 'state', 'health', 'healthCheck', 'healthFailure', 'restartCount', 'startedAt', 'image', 'imageId', 'configDigest', 'commit', 'project', 'ports'],
   required: ['host', 'type', 'name', 'state'],
   check(c, d) {
     c.registryId(d.host, '/host', ['host']);
@@ -544,6 +544,17 @@ ENTITIES.runtime = {
     c.timestamp(d.startedAt, '/startedAt');
     c.label(d.image, '/image', LIMITS.locator);
     c.pattern(d.imageId, '/imageId', DIGEST, 71, 'registry.digest.invalid', 'must be a sha256 digest');
+    // The image's config digest: what a build that pins images by configuration records. `imageId` is what the engine
+    // calls the image, which on a containerd image store is the manifest digest instead.
+    c.pattern(d.configDigest, '/configDigest', DIGEST, 71, 'registry.digest.invalid', 'must be a sha256 digest');
+    // What the health result tested, so it is not read as more than it is. Never the command itself.
+    if (d.healthCheck !== undefined) {
+      const check = d.healthCheck;
+      if (check === null || typeof check !== 'object' || Array.isArray(check) || Object.keys(check).some((k) => k !== 'kind' && k !== 'path') || !['http', 'command'].includes(check.kind)) {
+        c.add('registry.field.invalid', '/healthCheck', 'must be { kind: http | command, path? }');
+      } else c.label(check.path, '/healthCheck/path', LIMITS.locator);
+    }
+    if (d.healthFailure !== undefined) c.oneOf(d.healthFailure, '/healthFailure', ['timeout', 'failed']);
     // Only what the artifact itself states (an image revision label), never a guess from its tag.
     c.pattern(d.commit, '/commit', COMMIT, 64, 'registry.commit.invalid', 'must be a hexadecimal commit id');
     c.label(d.project, '/project');

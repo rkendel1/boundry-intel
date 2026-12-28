@@ -36,7 +36,7 @@
  * | POST   | `/appport`                      | reader       |
  * | POST   | `/mcp`                          | reader       |
  * | POST   | `/v1/collections`               | publisher    |
- * | GET    | `/v1/ops/{overview,records,record,changes,sources,runs}` | reader |
+ * | GET    | `/v1/ops/{overview,records,record,findings,changes,sources,runs}` | reader |
  * | GET    | `/`, `/ui/app.js`, `/ui/app.css`| anyone       |
  *
  * The last row is the operations view: a static page that holds no data and no credential. Everything it shows it
@@ -243,6 +243,7 @@ export function createIntelHandler({ config, publishers, events, registry, store
     { method: 'GET', path: /^\/v1\/ops\/record$/, handle: view((query) => operations.record(query.id ?? '')) },
     { method: 'GET', path: /^\/v1\/ops\/changes$/, handle: view((query) => operations.changes(query)) },
     { method: 'GET', path: /^\/v1\/ops\/sources$/, handle: view(() => operations.sources()) },
+    { method: 'GET', path: /^\/v1\/ops\/findings$/, handle: view((query) => operations.findings(query)) },
     { method: 'GET', path: /^\/v1\/ops\/runs$/, handle: view((query) => operations.runs(query)) },
 
     // ── Liveness and readiness ───────────────────────────────────────────────

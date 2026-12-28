@@ -16,9 +16,29 @@ import { RUN_COLLECTIONS } from './collections.mjs';
 import { OBSERVATION_COLLECTIONS } from './ingestion.mjs';
 import { COLLECTIONS } from './store.mjs';
 
+const CERT_WARNING_DAYS = 30;
+const finding = (category, label, why) => Object.freeze({ category, label, why });
+/** `failure` and `drift` are established; `investigate` may be nothing; `evidence` is a gap; `stale` is old news. */
+export const FINDINGS = Object.freeze({
+  'unhealthy': finding('failure', 'Container reports unhealthy', 'Its own health check is failing while it runs.'),
+  'route-down': finding('failure', 'Router reports the route down or degraded', 'Requests to this route may be failing.'),
+  'unit-failed': finding('failure', 'Service failed', 'The service manager gave up on it.'),
+  'certificate-expired': finding('failure', 'Certificate expired', 'Clients will refuse the connection.'),
+  'image-drift': finding('drift', 'Running image differs from the last committed deployment', 'The ledger says something else should be running.'),
+  'target-unhealthy': finding('investigate', 'Route check passes but its container is unhealthy', 'Two checks disagree; the route can be reachable while the application is not working.'),
+  'not-running': finding('investigate', 'Container not running', 'Whether it is meant to be stopped is not recorded.'),
+  'ci-failing': finding('investigate', 'Latest CI run failed', 'A build or release path is broken; running systems are not necessarily affected.'),
+  'certificate-expiring': finding('investigate', `Certificate expires within ${CERT_WARNING_DAYS} days`, 'Renewal should have happened.'),
+  'port-check-only': finding('evidence', 'Route checked only by an open port', 'Nothing says the application behind it works.'),
+  'commit-unknown': finding('evidence', 'Image states no commit', 'What source produced it cannot be told.'),
+  'identity-by-name': finding('evidence', 'Running build matched by name only', 'A tag can be moved; this does not prove what is running.'),
+  'build-missing': finding('evidence', 'No build record for this release', 'The deployment cannot be traced to an artifact.'),
+  'not-seen': finding('stale', 'Not in its source’s latest collection', 'It may be gone; the values shown are old.'),
+  'overdue': finding('stale', 'Its source has not collected recently', 'The values shown may no longer be true.'),
+});
+
 /** How long a source may be silent before its records are not known to be current: the deployed schedules plus slack. */
 export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, 'boundry-ci': 8, github: 30 });
-const CERT_WARNING_DAYS = 30;
 /** Systems whose facts the registry is meant to hold. One with no record is a gap, not an empty answer. */
 export const EXPECTED_SYSTEMS = Object.freeze([
   ['github', 'Repositories, releases, CI results'],
@@ -85,6 +105,8 @@ export class OperationsView {
     for (const source of this.#built.sources) {
       const [last] = (await this.#db.query({ collection: RUN_COLLECTIONS.runs, where: [{ field: 'publisherId', eq: source.publisherId }], orderBy: [{ field: 'collectedAt', direction: 'desc' }], limit: 1 })).records;
       source.lastRun = last ? runView(last) : null;
+      const [failed] = (await this.#db.query({ collection: RUN_COLLECTIONS.runs, where: [{ field: 'publisherId', eq: source.publisherId }, { field: 'ok', eq: false }], orderBy: [{ field: 'collectedAt', direction: 'desc' }], limit: 1 })).records;
+      source.lastFailedAt = failed?.collectedAt ?? null;
     }
     this.#builtAt = this.#now().getTime();
     return this.#built;
@@ -102,7 +124,9 @@ export class OperationsView {
       byEvidence: { observed: 0, declared: 0, verified: 0, ...count(m.items, (i) => i.evidence) },
       byCurrency: { current: 0, 'not-seen': 0, overdue: 0, ...count(m.items, (i) => i.currency) },
       running: { containers: containers.filter((c) => c.facts.state === 'running').length, containersSeen: containers.length, services: m.items.filter((i) => i.facts.type === 'unit' && i.facts.state === 'active').length },
-      exceptions: Object.entries(count(attention, (a) => a.code)).map(([code, n]) => ({ code, count: n, label: attention.find((a) => a.code === code).label })).sort((a, b) => b.count - a.count),
+      exceptions: Object.entries(count(attention, (a) => a.code)).map(([code, n]) => ({ code, count: n, label: FINDINGS[code].label, category: FINDINGS[code].category })).sort((a, b) => b.count - a.count),
+      // Nothing performs a functional operation yet, so nothing can be listed as verified healthy.
+      functionallyVerified: 0,
       outcomes: count(m.items.filter((i) => i.kind === 'deployment'), (i) => i.facts.outcome),
       revised: m.items.filter((i) => i.revision > 1).length,
       sources: m.sources,
@@ -179,6 +203,19 @@ export class OperationsView {
     return { total: revised.length, offset: from, changes };
   }
 
+  /** One entry per finding, the established ones first, each with what was expected, what was seen and since when. */
+  async findings({ category, code, offset = 0, limit = 50 } = {}) {
+    const m = await this.#model();
+    const order = ['failure', 'drift', 'investigate', 'stale', 'evidence'];
+    const all = m.items.flatMap((i) => i.attention
+      .filter((a) => (!category || a.category === category) && (!code || a.code === code))
+      .map((a) => ({ ...a, id: i.id, kind: i.kind, title: i.title, evidence: i.evidence, source: i.sourceSystem, firstObservedAt: i.observedAt, latestObservedAt: i.lastObservedAt, investigate: ['failure', 'drift', 'investigate'].includes(a.category) })))
+      .sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category) || a.code.localeCompare(b.code) || a.id.localeCompare(b.id));
+    const from = Math.max(0, Number(offset) || 0);
+    const size = Math.min(200, Math.max(1, Number(limit) || 50));
+    return { total: all.length, offset: from, limit: size, findings: all.slice(from, from + size) };
+  }
+
   /** The reports one source made of its runs, newest first. */
   async runs({ source, limit = 20 } = {}) {
     const found = await this.#all(RUN_COLLECTIONS.runs, [{ field: 'publisherId', eq: source ?? '' }]);
@@ -252,6 +289,7 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
     };
   });
   const byId = new Map(items.map((i) => [i.id, i]));
+  const row = (id) => documentOf.get(id);
 
   const links = new Map(items.map((i) => [i.id, []]));
   const link = (from, to, relation, basis, rule) => {
@@ -282,13 +320,15 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
   ].filter(([c]) => c);
   for (const { id, d } of runtimes) {
     for (const b of builds) {
-      for (const a of b.d.artifacts) if (d.imageId === a.digest) link(id, b.id, 'runs build', 'matched', `image digest equals the build's ${a.name} artifact`);
+      for (const artifact of b.d.artifacts) {
+        const field = d.configDigest === artifact.digest ? 'config digest' : d.imageId === artifact.digest ? 'image id' : null;
+        if (field) link(id, b.id, 'runs build', 'matched', `exact artifact: the image’s ${field} equals the build’s ${artifact.name} artifact`);
+      }
     }
-    // Ledger and engine digests are not always the same value, so fall back to the reference, only if unambiguous.
+    const exact = links.get(id).some((l) => l.relation === 'runs build');
+    // By name only, and only if unambiguous. A tag can be moved, so this is a lead, not an identity.
     const named = builds.filter((b) => b.d.artifacts.some((a) => a.image === d.image) && (!d.commit || sameCommit(d.commit, b.d.commit)));
-    if (d.image && named.length === 1 && !links.get(id).some((l) => l.relation === 'runs build')) {
-      link(id, named[0].id, 'runs build', 'matched', 'the image reference equals one of this build’s artifacts (digests not equal; a tag can be moved)');
-    }
+    if (!exact && d.image && named.length === 1) link(id, named[0].id, 'may run build', 'matched', 'name only: the image reference equals one of this build’s artifacts; the digests were not compared equal');
     const repos = new Set(commits.filter(([c]) => sameCommit(d.commit, c)).map(([, repo]) => repo));
     if (repos.size === 1) link(id, [...repos][0], 'built from', 'matched', `the image states commit ${short(d.commit)}, which a source ties to this repository`);
   }
@@ -311,28 +351,54 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
     item.facts.commit = byId.get(build)?.facts.commit;
     item.facts.latestForTarget = latestFor.get([item.facts.ledger, item.host, item.facts.service].join('|')) === item;
     item.facts.runningIn = (links.get(build) ?? []).filter((l) => l.relation === 'runs build').map((l) => l.to);
+    item.facts.runningByNameOnly = (links.get(build) ?? []).filter((l) => l.relation === 'may run build').map((l) => l.to);
   }
 
-  // Exceptions, each from a stated field.
-  const flag = (item, code, label) => item.attention.push({ code, label });
+  for (const item of items) {
+    if (item.kind === 'runtime' && item.facts.type === 'container') item.identity = identityOf(item, links.get(item.id));
+    item.checks = checksOf(item, row(item.id));
+  }
+
+  // Findings, each from stated fields. `category` says what kind of claim it is; there is no score.
+  const flag = (item, code, observed, expected = null) => item.attention.push({ code, ...FINDINGS[code], observed, expected });
   for (const item of items) {
     const f = item.facts;
-    if (item.currency === 'not-seen') flag(item, 'not-seen', 'Not in its source’s latest collection');
-    if (item.currency === 'overdue') flag(item, 'overdue', 'Its source has not collected recently');
+    if (item.currency === 'not-seen') flag(item, 'not-seen', 'absent from its source’s latest collection', 'seen in each collection');
+    if (item.currency === 'overdue') flag(item, 'overdue', 'its source is past its expected interval', 'a collection within the interval');
     if (item.kind === 'runtime' && f.type === 'container') {
-      if (f.state !== 'running') flag(item, 'not-running', 'Container not running');
-      if (f.health === 'unhealthy') flag(item, 'unhealthy', 'Container reports unhealthy');
-      if (!f.commit) flag(item, 'commit-unknown', 'Image states no commit');
+      if (f.state !== 'running') flag(item, 'not-running', `state ${f.state}`);
+      else if (f.health === 'unhealthy') flag(item, 'unhealthy', f.healthFailure === 'timeout' ? 'its health check timed out' : 'its health check failed', 'the check succeeds');
+      if (!f.commit) flag(item, 'commit-unknown', 'the image states no source commit');
+      if (item.identity.level === 'image-reference') flag(item, 'identity-by-name', 'matched to a build by image name only', 'an equal digest');
     }
-    if (item.kind === 'runtime' && f.state === 'failed') flag(item, 'unit-failed', 'Service failed');
+    if (item.kind === 'runtime' && f.state === 'failed') flag(item, 'unit-failed', 'state failed', 'active or inactive');
     if (item.kind === 'route' && f.enabled) {
-      if (f.health === 'down' || f.health === 'degraded') flag(item, 'route-down', 'Route down or degraded');
-      if (f.checks.length && f.checks.every((c) => c === 'tcp')) flag(item, 'port-check-only', 'Route checked only by an open port');
-      if (f.certificateExpires && Date.parse(f.certificateExpires) - now.getTime() < CERT_WARNING_DAYS * 86_400_000) flag(item, 'certificate-expiring', `Certificate expires within ${CERT_WARNING_DAYS} days`);
-      if (f.health === 'healthy' && links.get(item.id).some((l) => l.relation === 'routes to' && byId.get(l.to).facts.health === 'unhealthy')) flag(item, 'target-unhealthy', 'Route reports healthy but its container is unhealthy');
+      if (f.health === 'down' || f.health === 'degraded') flag(item, 'route-down', `the router reports ${f.health}`, 'healthy');
+      if (f.checks.length && f.checks.every((c) => c === 'tcp')) flag(item, 'port-check-only', 'only an open port is checked', 'an application health check');
+      const left = f.certificateExpires && Date.parse(f.certificateExpires) - now.getTime();
+      if (left !== undefined && left <= 0) flag(item, 'certificate-expired', `expired ${f.certificateExpires}`, 'a valid certificate');
+      else if (left !== undefined && left < CERT_WARNING_DAYS * 86_400_000) flag(item, 'certificate-expiring', `expires ${f.certificateExpires}`, `more than ${CERT_WARNING_DAYS} days left`);
+      const sick = links.get(item.id).filter((l) => l.relation === 'routes to' && byId.get(l.to).facts.health === 'unhealthy');
+      if (f.health === 'healthy' && sick.length) flag(item, 'target-unhealthy', 'the router’s check passes while the container’s check fails', 'the two agree');
     }
-    if (item.kind === 'workflow' && f.conclusion === 'failure') flag(item, 'ci-failing', 'Latest CI run failed');
-    if (item.kind === 'deployment' && !byId.has(`build:${f.ledger}/${f.releaseId}`)) flag(item, 'build-missing', 'No build record for this release');
+    if (item.kind === 'workflow' && f.conclusion === 'failure') flag(item, 'ci-failing', 'the latest default-branch run failed', 'success');
+    if (item.kind === 'deployment' && !byId.has(`build:${f.ledger}/${f.releaseId}`)) flag(item, 'build-missing', 'no build record for this release', 'a build with its artifacts');
+  }
+  // Drift from the ledger: the last committed deployment of a service says what its containers should be running.
+  for (const deployment of latestFor.values()) {
+    const release = documentOf.get(`build:${deployment.facts.ledger}/${deployment.facts.releaseId}`);
+    if (deployment.facts.outcome !== 'committed' || !release) continue;
+    const repositoryOf = (ref) => String(ref).replace(/(@sha256:.*|:[^/:]*)$/, '');
+    for (const item of items) {
+      const f = item.facts;
+      if (item.kind !== 'runtime' || f.type !== 'container' || f.state !== 'running' || item.host !== deployment.host || !f.project?.startsWith(deployment.facts.service)) continue;
+      const wanted = release.artifacts.filter((a) => repositoryOf(a.image) === repositoryOf(f.image));
+      if (!wanted.length || wanted.some((a) => a.digest === f.configDigest || a.digest === f.imageId)) continue;
+      const sameName = wanted.some((a) => a.image === f.image);
+      // Without a config digest an equal name cannot be told apart from equal content.
+      if (sameName && !f.configDigest) continue;
+      flag(item, 'image-drift', sameName ? `${f.image} with different content` : f.image, `${wanted[0].image} (release ${deployment.facts.releaseId})`);
+    }
   }
 
   const sources = publisherList.filter((p) => !p.revokedAt).map((p) => {
@@ -353,6 +419,41 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
 
   const text = new Map(items.map((i) => [i.id, lower([i.id, i.title, i.sourceSystem, i.sources.map(publisherName).join(' '), JSON.stringify(documentOf.get(i.id))].join(' '))]));
   return { items, byId, links, sources, text, publisherName, rows: new Map(rows.map((r) => [r.registryId, r])) };
+}
+
+/** How firmly a running container is tied to what produced it. */
+function identityOf(item, links) {
+  const to = (relation) => links.find((l) => l.relation === relation);
+  const exact = to('runs build');
+  const named = to('may run build');
+  const commit = item.facts.commit ?? null;
+  const level = exact ? 'exact' : named ? 'image-reference' : commit ? 'commit' : 'unknown';
+  return { level, build: (exact ?? named)?.to ?? null, commit };
+}
+
+/**
+ * What was actually tested, one entry per level. A level with no entry is unknown. An open port is reachability and
+ * nothing more; a health endpoint is the application's own report; nothing here performs a functional operation.
+ */
+function checksOf(item, document) {
+  const made = (level, ok, check, source, reason = null) => ({ level, result: ok ? 'pass' : 'fail', check, source, reason, observedAt: item.lastObservedAt, stale: item.currency !== 'current', evidence: item.evidence });
+  if (item.kind === 'route') {
+    const upstreams = (document.upstreams ?? []).filter((u) => typeof u.healthy === 'boolean' && u.check);
+    const of = (list) => [list.every((u) => u.healthy), [...new Set(list.map((u) => u.check))].join(', ')];
+    const http = upstreams.filter((u) => u.check !== 'tcp');
+    const reached = upstreams.filter((u) => u.check === 'tcp' || u.healthy);
+    return [
+      ...(reached.length ? [made('reachability', ...of(reached), 'router check')] : []),
+      ...(http.length ? [made('application', ...of(http), 'router check', of(http)[0] ? null : 'the router’s reason is not recorded')] : []),
+    ];
+  }
+  if (item.kind === 'runtime' && ['healthy', 'unhealthy'].includes(item.facts.health)) {
+    const probe = item.facts.healthCheck;
+    const level = probe?.kind === 'http' ? 'application' : 'container';
+    const check = probe?.kind === 'http' ? `GET ${probe.path ?? ''}`.trim() : probe ? 'a command in the container' : 'the container’s health check (what it tests is not recorded)';
+    return [made(level, item.facts.health === 'healthy', check, 'container engine', item.facts.healthFailure ?? null)];
+  }
+  return [];
 }
 
 function titleOf(d) {
@@ -376,7 +477,7 @@ function factsOf(d) {
     case 'build': return { ledger: d.ledger, releaseId: d.releaseId, commit: d.commit, artifacts: d.artifacts.length };
     case 'deployment': return { ledger: d.ledger, releaseId: d.releaseId, service: d.target.service, outcome: d.outcome, startedAt: d.startedAt, finishedAt: d.finishedAt, restoredReleaseId: d.restoredReleaseId };
     case 'host': return { os: d.os, kernel: d.kernel, arch: d.arch, cpus: d.cpus, memoryBytes: d.memoryBytes };
-    case 'runtime': return { type: d.type, name: d.name, state: d.state, health: d.health, restartCount: d.restartCount, startedAt: d.startedAt, image: d.image, commit: d.commit, ports: d.ports };
+    case 'runtime': return { type: d.type, name: d.name, state: d.state, health: d.health, restartCount: d.restartCount, startedAt: d.startedAt, image: d.image, imageId: d.imageId, configDigest: d.configDigest, healthCheck: d.healthCheck, healthFailure: d.healthFailure, project: d.project, commit: d.commit, ports: d.ports };
     case 'route': return {
       enabled: d.enabled, domains: d.domains, path: d.path, health: d.health, https: d.https,
       upstreams: (d.upstreams ?? []).map((u) => u.url), checks: [...new Set((d.upstreams ?? []).map((u) => u.check).filter(Boolean))],

@@ -1493,6 +1493,36 @@
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
+        "configDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "healthCheck": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "http",
+                "command"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        "healthFailure": {
+          "enum": [
+            "timeout",
+            "failed"
+          ]
+        },
         "commit": {
           "type": "string",
           "pattern": "^[0-9a-f]{7,64}$"

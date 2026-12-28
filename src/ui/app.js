@@ -46,7 +46,15 @@ const EVIDENCE = {
 };
 const evidence = (r) => tag(r.evidence, '', EVIDENCE[r.evidence]);
 const currency = (r) => (r.currency === 'current' ? tag('current', 'ok', 'Seen in its source’s latest collection') : tag(r.currency === 'overdue' ? 'source overdue' : 'not seen lately', 'warn', 'Last observed values are shown; they may no longer be true.'));
-const flags = (r) => r.attention.map((a) => tag(a.label, ['unhealthy', 'route-down', 'unit-failed', 'target-unhealthy', 'not-running', 'ci-failing'].includes(a.code) ? 'bad' : 'warn'));
+const flags = (r) => r.attention.map((a) => tag(a.label, ['failure', 'drift'].includes(a.category) ? 'bad' : 'warn', a.why));
+/** One level of health as tested, or unknown. A pass at one level says nothing about the next. */
+const level = (r, name) => {
+  const c = r.checks.find((x) => x.level === name);
+  if (!c) return h('span', { class: 'dim' }, 'unknown');
+  return [tag(c.result, c.stale ? 'warn' : c.result === 'pass' ? 'ok' : 'bad', `${c.check} · ${c.source}`), c.stale && ' stale', c.reason && ` ${c.reason}`];
+};
+const IDENTITY = { 'exact': ['exact artifact', 'ok'], 'image-reference': ['name only', 'warn'], 'commit': ['commit only', ''], 'unknown': ['unknown', 'warn'] };
+const identity = (r) => (r.identity ? tag(IDENTITY[r.identity.level][0], IDENTITY[r.identity.level][1]) : '—');
 const health = (v) => (v ? tag(v, v === 'healthy' ? 'ok' : v === 'unhealthy' || v === 'down' ? 'bad' : 'warn') : UNKNOWN());
 const linked = (r, pick) => r.linked.filter(pick);
 const refs = (list) => (list.length ? list.map((l, i) => [i ? ', ' : '', ref(l.id, l.title)]) : UNKNOWN());
@@ -88,8 +96,9 @@ views.overview = async () => {
     failing.length > 0 && h('div', { class: 'notice' }, `${failing.length} source(s) reported a failed or incomplete last run: `, failing.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
     overdue.length > 0 && h('div', { class: 'notice' }, `${overdue.length} source(s) have not collected on schedule, so their records may be out of date: `, overdue.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
     h('div', { class: 'columns' },
-      h('section', {}, h('h2', {}, 'Needs attention'),
-        table(['What', 'Records'], o.exceptions.map((e) => [e.label, list({ attention: e.code }, e.count)]), 'No record states a problem. That is not proof there is none.')),
+      h('section', {}, CATEGORIES.map(([category, title, none]) => [h('h2', {}, h('a', { href: `#/findings?category=${category}` }, title)),
+        table(['What', 'Records'], o.exceptions.filter((e) => e.category === category).map((e) => [e.label, h('a', { href: `#/findings?category=${category}&code=${e.code}` }, e.count)]), none)]),
+        h('h2', {}, 'Verified healthy'), h('p', { class: 'dim' }, o.functionallyVerified ? `${o.functionallyVerified} operations verified.` : 'Nothing. No source performs a functional operation, so no component can be called verified healthy.')),
       h('section', {}, h('h2', {}, 'Inventory'),
         table(['Kind', 'Records'], Object.entries(o.byKind).sort().map(([k, n]) => [k, list({ kind: k }, n)]))),
       h('section', {}, h('h2', {}, 'Running (last observed)'),
@@ -102,6 +111,32 @@ views.overview = async () => {
         table(['System', 'Would tell us'], o.missingSystems.map((m) => [m.system, m.holds]), 'Every expected system has contributed records.'),
         h('h2', {}, 'Sources'),
         table(['Source', 'Records', 'Last collected'], o.sources.map((s) => [s.name, s.records, when(s.lastCollectedAt)])))),
+  ];
+};
+
+const CATEGORIES = [
+  ['failure', 'Confirmed failures', 'No record states a failure. That is not proof there is none.'],
+  ['drift', 'Drift', 'No difference from an established expectation.'],
+  ['investigate', 'To investigate', 'Nothing.'],
+  ['stale', 'Stale', 'Every record was seen in its source’s latest collection.'],
+  ['evidence', 'Missing evidence', 'Nothing.'],
+];
+
+views.findings = async (_, query) => {
+  const category = query.get('category') ?? '';
+  const code = query.get('code') ?? '';
+  const offset = Number(query.get('offset') ?? 0);
+  const f = await api('findings', { category, code, offset });
+  const at = (next) => `#/findings?${new URLSearchParams({ ...(category && { category }), ...(code && { code }), offset: next })}`;
+  return [
+    h('h1', {}, 'Findings'),
+    h('div', { class: 'filters' }, h('a', { href: '#/findings' }, 'All'), CATEGORIES.map(([c, title]) => h('a', { href: `#/findings?category=${c}`, 'aria-current': c === category ? 'page' : null }, title))),
+    table(['Category', 'Component', 'Finding', 'Observed', 'Expected', 'This state since', 'Last observed', 'Why it matters'], f.findings.map((x) => [
+      tag(x.category, ['failure', 'drift'].includes(x.category) ? 'bad' : 'warn'), [ref(x.id, x.title), ' ', h('span', { class: 'dim' }, x.kind)], x.label, x.observed, x.expected ?? h('span', { class: 'dim' }, 'not established'),
+      when(x.firstObservedAt), when(x.latestObservedAt), x.why]), 'No finding of this kind.'),
+    h('div', { class: 'pager' }, h('span', { class: 'dim' }, `${f.total} findings`),
+      offset > 0 && h('a', { href: at(Math.max(0, offset - f.limit)) }, 'Previous'),
+      offset + f.findings.length < f.total && h('a', { href: at(offset + f.findings.length) }, 'Next')),
   ];
 };
 
@@ -139,8 +174,8 @@ views.hosts = async () => {
     out.push(
       h('h2', {}, ref(host.id, host.title), ' ', currency(host)),
       h('p', { class: 'dim' }, [f.os, f.kernel, f.arch, f.cpus && `${f.cpus} CPUs`, f.memoryBytes && `${(f.memoryBytes / 2 ** 30).toFixed(1)} GiB memory`].filter(Boolean).join(' · '), ' · observed ', when(host.lastObservedAt), '. Resource usage is not collected.'),
-      await pagedRecords({ kind: 'runtime', host: host.host, limit: 100, sort: 'title' }, ['Name', 'Type', 'State', 'Health', 'Image', 'Commit', 'Repository', 'Routes', 'Started', 'Restarts', 'Ports'],
-        (r) => [[ref(r.id, r.title), ' ', r.currency !== 'current' && currency(r)], r.facts.type, r.facts.state === 'running' || r.facts.state === 'active' ? r.facts.state : tag(r.facts.state ?? 'unknown', 'bad'), health(r.facts.health), image(r.facts.image), sha(r.facts.commit), refs(linked(r, (l) => l.relation === 'built from')), refs(linked(r, (l) => l.relation === 'routes to')), when(r.facts.startedAt), val(r.facts.restartCount), val(r.facts.ports?.join(', '))],
+      await pagedRecords({ kind: 'runtime', host: host.host, limit: 100, sort: 'title' }, ['Name', 'Type', 'State', 'Application', 'Container check', 'Identity', 'Image', 'Commit', 'Repository', 'Routes', 'Started', 'Restarts', 'Ports'],
+        (r) => [[ref(r.id, r.title), ' ', r.currency !== 'current' && currency(r)], r.facts.type, r.facts.state === 'running' || r.facts.state === 'active' ? r.facts.state : tag(r.facts.state ?? 'unknown', 'bad'), level(r, 'application'), level(r, 'container'), identity(r), image(r.facts.image), sha(r.facts.commit), refs(linked(r, (l) => l.relation === 'built from')), refs(linked(r, (l) => l.relation === 'routes to')), when(r.facts.startedAt), val(r.facts.restartCount), val(r.facts.ports?.join(', '))],
         'No container or service observed on this host.'),
     );
   }
@@ -149,10 +184,10 @@ views.hosts = async () => {
 
 views.deployments = async () => [
   h('h1', {}, 'Deployments'),
-  h('p', { class: 'dim' }, 'From the CI deployment ledger. “Committed” is the ledger’s outcome for a deployment; it is not proof the service is healthy now. A container is matched to a build when its image digest, or failing that its image reference, is one of the build’s artifacts; each record says which.'),
-  await pagedRecords({ kind: 'deployment', sort: '-started' }, ['Started', 'Service', 'Host', 'Release', 'Commit', 'Outcome', 'Rolled back to', 'Image seen running in'],
+  h('p', { class: 'dim' }, 'From the CI deployment ledger. “Committed” is the ledger’s outcome for a deployment; it is not proof the service is healthy now. A container runs a build only when its image digest equals one of the build’s artifacts; a match by image name alone is marked.'),
+  await pagedRecords({ kind: 'deployment', sort: '-started' }, ['Started', 'Service', 'Host', 'Release', 'Commit', 'Outcome', 'Rolled back to', 'Exact artifact running in'],
     (r) => [when(r.facts.startedAt), [ref(r.id, r.facts.service), ' ', r.facts.latestForTarget && tag('latest for target')], val(r.host), ref(`build:${r.facts.ledger}/${r.facts.releaseId}`, r.facts.releaseId), sha(r.facts.commit), tag(r.facts.outcome, r.facts.outcome === 'committed' ? 'ok' : 'bad'), r.facts.restoredReleaseId ?? '—',
-      r.facts.runningIn.length ? r.facts.runningIn.map((id) => ref(id, id.split('/').pop())) : h('span', { class: 'dim' }, 'not established')],
+      r.facts.runningIn.length ? r.facts.runningIn.map((id) => ref(id, id.split('/').pop())) : r.facts.runningByNameOnly.length ? [r.facts.runningByNameOnly.map((id) => ref(id, id.split('/').pop())), ' ', tag('name only', 'warn')] : h('span', { class: 'dim' }, 'not established')],
     'No deployment recorded.'),
   h('h2', {}, 'Builds'),
   await pagedRecords({ kind: 'build' }, ['Build', 'Commit', 'Artifacts', 'Deployments', 'Running in'],
@@ -161,11 +196,11 @@ views.deployments = async () => [
 
 views.routes = async () => [
   h('h1', {}, 'Routes and certificates'),
-  h('p', { class: 'dim' }, 'Health is Edge’s own upstream check. A “tcp” check only shows that a port accepts connections, not that the application works.'),
-  await pagedRecords({ kind: 'route', sort: 'title', limit: 100 }, ['Route', 'Domains', 'Upstream', 'Container', 'Container health', 'Route health', 'Check', 'Certificate expires', 'Condition'],
+  h('p', { class: 'dim' }, 'Results are Edge’s own upstream check, one sample per collection. A “tcp” check shows only that a port accepts connections; a GET shows what the application’s health endpoint answered within Edge’s timeout. Neither exercises the application.'),
+  await pagedRecords({ kind: 'route', sort: 'title', limit: 100 }, ['Route', 'Domains', 'Upstream', 'Container', 'Container health', 'Reachability', 'Application', 'Check', 'Certificate expires', 'Condition'],
     (r) => {
       const targets = linked(r, (l) => l.relation === 'routes to');
-      return [[ref(r.id, r.title), ' ', !r.facts.enabled && tag('disabled'), r.currency !== 'current' && currency(r)], (r.facts.domains ?? []).map((d, i) => [i ? ', ' : '', external(`https://${d}`, d)]), h('code', {}, r.facts.upstreams.join(', ')), refs(targets), targets.length ? targets.map((t) => health(t.health)) : UNKNOWN(), health(r.facts.health), val(r.facts.checks.join(', ')), when(r.facts.certificateExpires), flags(r)];
+      return [[ref(r.id, r.title), ' ', !r.facts.enabled && tag('disabled'), r.currency !== 'current' && currency(r)], (r.facts.domains ?? []).map((d, i) => [i ? ', ' : '', external(`https://${d}`, d)]), h('code', {}, r.facts.upstreams.join(', ')), refs(targets), targets.length ? targets.map((t) => health(t.health)) : UNKNOWN(), level(r, 'reachability'), level(r, 'application'), val(r.facts.checks.join(', ')), when(r.facts.certificateExpires), flags(r)];
     }, 'No route observed.'),
 ];
 
@@ -202,9 +237,9 @@ views.sources = async () => {
   return [
     h('h1', {}, 'Sources and collection'),
     h('p', { class: 'dim' }, 'A source is one publisher identity. “Expected every” is this view’s configured expectation of the deployed schedules, not something the source declares. “Last run” is the collector’s own report; a source with none has not reported, which is not the same as succeeding.'),
-    table(['Source', 'Systems', 'Records', 'Missing from latest run', 'Last data received', 'Last run', 'Expected every', 'State'], s.sources.map((x) => [
+    table(['Source', 'Systems', 'Records', 'Missing from latest run', 'Last data received', 'Last run', 'Last failed run', 'Expected every', 'State'], s.sources.map((x) => [
       h('a', { href: `#/records?source=${encodeURIComponent(x.publisherId)}` }, x.name), x.systems.join(', ') || '—', x.records, x.notSeen ? h('a', { href: `#/records?source=${encodeURIComponent(x.publisherId)}&currency=not-seen` }, x.notSeen) : 0,
-      x.lastCollectedAt ? when(x.lastCollectedAt) : 'never', lastRun(x), x.expectedHours ? `${x.expectedHours} h` : '—', tag(x.state.replace('-', ' '), x.state === 'current' ? 'ok' : 'warn')])),
+      x.lastCollectedAt ? when(x.lastCollectedAt) : 'never', lastRun(x), x.lastFailedAt ? when(x.lastFailedAt) : 'none recorded', x.expectedHours ? `${x.expectedHours} h` : '—', tag(x.state.replace('-', ' '), x.state === 'current' ? 'ok' : 'warn')])),
     s.sources.filter((x) => x.lastRun?.incomplete.length).map((x) => [h('h2', {}, `Not collected in the last run: ${x.name}`), h('ul', {}, x.lastRun.incomplete.map((reason) => h('li', {}, reason)))]),
     h('h2', {}, 'Coverage'),
     table(['System', 'Would tell us', 'Records'], s.expected.map((e) => [e.system, e.holds, e.records || tag('none collected', 'warn')])),
@@ -222,10 +257,17 @@ views.record = async (id) => {
   const r = await api('record', { id });
   const s = r.summary;
   const fields = Object.entries(r.document).filter(([k]) => !['schema', 'kind', 'provenance'].includes(k));
-  const linkRows = (list) => list.map((l) => [l.direction === 'out' ? l.relation : `← ${l.relation}`, ref(l.to, l.record.title), l.record.kind, l.record.facts.health || l.record.facts.state ? [l.record.facts.health && health(l.record.facts.health), l.record.facts.state && ` ${l.record.facts.state}`] : '—', tag(l.basis, l.basis === 'stated' ? '' : 'warn', l.rule), h('span', { class: 'dim' }, l.rule, l.via ? [' (through ', ref(l.via), ')'] : '')]);
+  const linkRows = (list) => list.map((l) => [l.direction === 'out' ? l.relation : `← ${l.relation}`, ref(l.to, l.record.title), l.record.kind, l.record.checks.length || l.record.facts.state ? [l.record.checks.map((c) => tag(`${c.level} ${c.result}`, c.stale ? 'warn' : c.result === 'pass' ? 'ok' : 'bad', `${c.check} · ${c.source}`)), l.record.facts.state && ` ${l.record.facts.state}`] : '—', tag(l.basis, l.basis === 'stated' ? '' : 'warn', l.rule), h('span', { class: 'dim' }, l.rule, l.via ? [' (through ', ref(l.via), ')'] : '')]);
   return [
     h('h1', {}, s.title),
     h('p', {}, h('code', {}, s.id), ' · ', s.kind, ' · revision ', s.revision, ' ', evidence(s), currency(s), flags(s)),
+    ['route', 'runtime'].includes(s.kind) && [
+      h('h2', {}, 'Health, by what was tested'),
+      table(['Level', 'Result', 'Check', 'Source', 'Observed'], [['reachability', 'Reachability'], ['application', 'Application reports health'], ['container', 'Container check'], ['functional', 'Functional operation']]
+        .filter(([name]) => name !== 'container' || s.checks.some((c) => c.level === 'container'))
+        .map(([name, title]) => { const c = s.checks.find((x) => x.level === name); return [title, level(s, name), c?.check ?? '—', c?.source ?? '—', c ? when(c.observedAt) : '—']; }))],
+    s.identity && [h('h2', {}, 'Identity'), table(['', ''], [['Match', identity(s)], ['Build', s.identity.build ? ref(s.identity.build) : UNKNOWN()], ['Source commit', sha(s.identity.commit)]])],
+    s.attention.length > 0 && [h('h2', {}, 'Findings'), table(['Finding', 'Observed', 'Expected', 'Why it matters'], s.attention.map((a) => [a.label, a.observed, a.expected ?? '—', a.why]))],
     h('div', { class: 'columns' },
       h('section', {}, h('h2', {}, 'What is recorded'),
         table(['Field', 'Value'], fields.map(([k, v]) => [k, typeof v === 'string' && /^(repository|host|build):/.test(v) && k !== 'id' ? ref(v) : typeof v === 'object' ? h('pre', {}, JSON.stringify(v, null, 2)) : external(k === 'url' ? v : null, String(v))]))),
@@ -252,7 +294,7 @@ views.record = async (id) => {
 };
 
 /* ---------------------------------------------------------------- shell */
-const NAV = [['overview', 'Overview'], ['records', 'Records'], ['hosts', 'Hosts'], ['deployments', 'Deployments'], ['routes', 'Routes'], ['dependencies', 'Dependencies'], ['changes', 'Changes'], ['sources', 'Sources']];
+const NAV = [['overview', 'Overview'], ['findings', 'Findings'], ['records', 'Records'], ['hosts', 'Hosts'], ['deployments', 'Deployments'], ['routes', 'Routes'], ['dependencies', 'Dependencies'], ['changes', 'Changes'], ['sources', 'Sources']];
 
 function signIn(message) {
   sessionStorage.clear();

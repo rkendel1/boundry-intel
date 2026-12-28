@@ -134,11 +134,13 @@ test('a build is matched by image reference only when one build carries it, and 
     const image = 'web:shared';
     for (const releaseId of ['r1', 'r2']) await github.send(docs.build({ releaseId, artifacts: [{ name: 'a', image, digest: `sha256:${'d'.repeat(64)}` }, ...(releaseId === 'r1' ? [{ name: 'b', image: 'web:only-r1', digest: `sha256:${'e'.repeat(64)}` }] : [])], provenance: declared('boundry-ci', T0) }), T0);
     for (const [name, ref] of [['ambiguous', image], ['single', 'web:only-r1']]) await host.send(docs.runtime({ name, image: ref, imageId: `sha256:${'f'.repeat(64)}`, ports: [], provenance: seen(T0) }), T0);
-    const runs = async (name) => (await s.get(`/v1/ops/record?id=runtime:host-1/container/${name}`)).body.links.filter((l) => l.relation === 'runs build');
-    assert.deepEqual(await runs('ambiguous'), []);
-    const [match] = await runs('single');
-    assert.equal(match.to, 'build:boundry-ci/r1');
-    assert.match(match.rule, /image reference/);
+    const get = async (name) => (await s.get(`/v1/ops/record?id=runtime:host-1/container/${name}`)).body;
+    const builds = async (name) => (await get(name)).links.filter((l) => l.to.startsWith('build:')).map((l) => [l.relation, l.to]);
+    assert.deepEqual(await builds('ambiguous'), []);
+    assert.deepEqual(await builds('single'), [['may run build', 'build:boundry-ci/r1']]);
+    const single = await get('single');
+    assert.equal(single.summary.identity.level, 'image-reference');
+    assert.ok(single.summary.attention.some((x) => x.code === 'identity-by-name' && x.category === 'evidence'));
   } finally {
     await s.close();
   }
@@ -212,6 +214,48 @@ test('a collector reports failed and partial runs, only as itself, and reasons a
     assert.deepEqual([reported.lastRun.ok, reported.lastRun.failed, reported.lastRun.incomplete], [false, 1, ['docker: refused [redacted] and [redacted]']]);
     assert.equal(sources.find((x) => x.publisherId !== host.id).lastRun, null, 'no report is not a success');
     assert.equal((await s.get(`/v1/ops/runs?source=${host.id}`)).body.runs.length, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test('an exact config digest is an exact artifact; the same name with other content is drift from the ledger', async () => {
+  const s = await serve();
+  try {
+    const { host } = await populate(s);
+    // As a containerd image store reports it: the engine's image id is the manifest, the config digest is what was built.
+    const running = (name, configDigest) => docs.runtime({ name, image: 'boundry-ci:017807a', imageId: `sha256:${'9'.repeat(64)}`, configDigest, project: 'boundry-ci-ci', ports: [], provenance: seen(T0) });
+    await host.send(running('same', `sha256:${'a'.repeat(64)}`), T0);
+    await host.send(running('moved', `sha256:${'b'.repeat(64)}`), T0);
+    const summary = async (name) => (await s.get(`/v1/ops/record?id=runtime:host-1/container/${name}`)).body.summary;
+    assert.equal((await summary('same')).identity.level, 'exact');
+    assert.ok(!(await summary('same')).attention.some((x) => x.code === 'image-drift'));
+    assert.notEqual((await summary('moved')).identity.level, 'exact');
+    const drift = (await s.get('/v1/ops/findings?category=drift')).body.findings;
+    assert.deepEqual(drift.map((f) => [f.title, f.code, f.observed, f.investigate]), [['moved', 'image-drift', 'boundry-ci:017807a with different content', true]]);
+    const deployment = (await s.get('/v1/ops/records?kind=deployment')).body.records[0];
+    assert.ok(deployment.facts.runningIn.includes('runtime:host-1/container/same'));
+    assert.ok(!deployment.facts.runningIn.includes('runtime:host-1/container/moved'));
+  } finally {
+    await s.close();
+  }
+});
+
+test('an open port is reachability only, an endpoint is the application, a command is neither, and nothing is functional', async () => {
+  const s = await serve();
+  try {
+    const { host } = await populate(s);
+    await host.send(docs.route({ name: 'http', upstreams: [{ url: 'http://127.0.0.1:9', check: 'GET /health', healthy: false }], health: 'down', provenance: seen(T0) }), T0);
+    await host.send(docs.runtime({ name: 'endpoint', health: 'unhealthy', healthCheck: { kind: 'http', path: '/health' }, healthFailure: 'timeout', ports: [], provenance: seen(T0) }), T0);
+    await host.send(docs.runtime({ name: 'command', health: 'healthy', healthCheck: { kind: 'command' }, ports: [], provenance: seen(T0) }), T0);
+    const levels = async (id) => (await s.get(`/v1/ops/record?id=${id}`)).body.summary.checks.map((c) => `${c.level}:${c.result}${c.reason === 'timeout' ? ':timeout' : ''}`);
+    assert.deepEqual(await levels('route:host-1/edge/web'), ['reachability:pass']);
+    assert.deepEqual(await levels('route:host-1/edge/http'), ['application:fail']);
+    assert.deepEqual(await levels('runtime:host-1/container/endpoint'), ['application:fail:timeout']);
+    assert.deepEqual(await levels('runtime:host-1/container/command'), ['container:pass']);
+    assert.equal((await s.get('/v1/ops/overview')).body.functionallyVerified, 0);
+    const found = (await s.get('/v1/ops/findings?category=failure')).body.findings.map((f) => `${f.title}:${f.code}`);
+    assert.deepEqual(found, ['http:route-down', 'endpoint:unhealthy', 'other:unhealthy']);
   } finally {
     await s.close();
   }
