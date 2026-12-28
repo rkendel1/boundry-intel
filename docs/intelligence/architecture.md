@@ -53,7 +53,7 @@ completeness marker. A new commit re-extracts only changed blobs; an interrupted
 text. A model can follow up during an execution: a narrower question, or up to 200 lines of a cited file at the cited
 commit. `commit` selects a historical snapshot.
 
-## 5. Knowledge acquisition is not knowledge authority — Built (documented, implemented, tested: named, released); Designed (tested: passed, deployed)
+## 5. Knowledge acquisition is not knowledge authority — Built (documented, implemented, tested, released); Designed (deployed)
 
 Ingestion *acquires* knowledge: it discovers that something is written in a repository at a commit. Discovery does not
 make it authoritative. Different claims need different evidence:
@@ -62,7 +62,7 @@ make it authoritative. Different claims need different evidence:
 |---|---|---|---|
 | `documented` | someone claims it | a documentation section mentions it | recorded (`basis: documentation`, `mentions`) |
 | `implemented` | it is in the source | a declaration or manifest fact at the commit | recorded (`basis: implementation`/`manifest`) |
-| `tested` | its behaviour was checked | a test names it (`named`) → a test run at that commit passed (`passed`) | `named` only (`testedBy`) |
+| `tested` | its behaviour was checked | a recorded test run at the commit (§5.1) | **built**: `unknown` · `exists` · `named` · `executed` · `passed` · `failed` · `stale` |
 | `released` | it shipped | the fact is present in a published artifact of a version (package tarball, release tag) | **built**: npm artifacts (below) |
 | `deployed` | it actually runs | a probe or `boundry.event/1` from a running deployment reports that version | not recorded (`unknown`) |
 
@@ -93,7 +93,55 @@ deployed, contradictedBy? }`.
 5. **Authority is recorded with its evidence** (artifact and version, test run, probe) so it can be re-checked and
    revoked.
 
-## 6. Training pipeline — Designed (data generation Built)
+### 5.1 Test execution evidence — Built
+
+`tested` is never promoted from a file name. `knowledge test-run --dir <clean checkout> --repository o/n [-- args]` runs
+`node --test` with a reporter (`src/knowledge/test-reporter.mjs`) that emits each test's identity as the runner gives it
+(file, line, name, nesting) and its outcome, and records a run (`knowledge_test_runs`, `knowledge_test_results`) tied to
+the repository, the commit of a **clean** checkout (a dirty worktree is refused; a checkout that moves during the run is
+refused), the exact command, start and finish, exit code and environment (Node, platform, architecture). Results for
+files not in the commit are dropped and counted.
+
+- A test unit: its own result at the snapshot's commit (`passed`/`failed`; skipped or todo is `executed`, never passed);
+  results only at other commits: `stale`; never run: `exists`.
+- Anything else: the results, at the snapshot's commit, of the test files that name it (`evidence.tests.scope:
+  files-naming-it`); naming is not proof a test exercises it, and the answer says so. Not named by any test: `unknown`.
+- Not recorded: CI workflow conclusions (no per-test identity). They cannot make a unit `passed`.
+
+## 6. Coverage, freshness and conflicts — Built
+
+`intel.knowledge.coverage` (and `knowledge coverage`) reports observed facts per repository: expected (knowledge sources
+configuration and registry `repository` records) or not; the current snapshot and whether its extractor is outdated;
+every ingestion attempt (`knowledge_ingestions`: ingested, unchanged, failed with the error) and failures since the last
+success — a failed attempt never replaces the known-good current snapshot; the configured mirror's head against the
+snapshot (`current-with-mirror`, `behind-mirror` with the changed files, `diverged-from-mirror`); release artifacts and
+test runs. `missing` lists expected repositories with no snapshot. `conflicts` lists dependency ranges in one current
+snapshot's manifests that the version declared by that package's manifest in another current snapshot does not satisfy
+(`semver.mjs`; unreadable ranges are counted, never judged).
+
+## 7. Retrieval of process knowledge — Built (`boundry.process/1`)
+
+Scripts state their purpose in a leading comment and are wired up through package scripts; both were invisible to
+retrieval. Extractor `boundry.extract/3` takes a file's leading comment as its summary; a file with no finer unit is not
+discounted; a package script that runs `node <file>` is linked to that file both ways (`evidence.runs`, `evidence.runBy`)
+and found by what the file says it does; a declaration carries its file's stated purpose (`evidence.fileSummary`); the
+relevance cutoff is measured without the exact-name bonus, so a symbol named in the question does not cut its own tests
+and documentation. A snapshot made by an older extractor is re-extracted and replaced under compare-and-set.
+
+## 8. Evaluation and grading — Built (`bench/`)
+
+`bench/retrieval.mjs` measures retrieval without a model: hit@1/3/8, MRR, evidence completeness, whether the returned text
+carries the supporting statement, survival under the context budget, paraphrase agreement and stability across rebuilds.
+`bench/grade.mjs` (`boundry.grade/2`) grades what an answer may claim, as separate dimensions: correctness (the task's
+facts), unsupported claims (invented values a task declares absent; tests-passed and deployed claims; categorical
+deployment/test statements, either way, with no cited file), abstention (a correct outcome where the truth is unknown,
+in any wording), attribution (fabricated paths; evidence cited) and conflict disclosure. Negation and conditionals are
+judged per clause. `bench/regrade.mjs` re-applies it to stored answers. Its agreement with hand-adjudicated answers,
+including on answers it was not developed on, is recorded with the evaluation records; it is a deterministic aid with
+known gaps (an invention is caught only where a task declares it; filenames offered as suggestions can count as
+invalid citations), not a substitute for review.
+
+## 9. Training pipeline — Designed (data generation Built)
 
 Baseline unmodified models with and without knowledge first; then a deterministic, source-validated dataset
 (`training-dataset-spec.md`); then the smallest LoRA SFT experiment on one permissively licensed open-weight model, an
@@ -101,7 +149,7 @@ adapter-only artifact with a manifest (base model and revision, licence, dataset
 Promotion requires beating the base model *with knowledge*, since that is how it will be used. Nothing updates weights
 automatically. No hardware is bought before measured need; training rents GPU per run.
 
-## 7. Evaluation — Built (method)
+## 10. Evaluation — Built (method)
 
 Frozen evaluation sets whose expected answers are verified against git before every run; deterministic grading;
 retrieval scored with no model (hit@k, MRR); every answer recorded so grades can be recomputed. The four-way comparison:
@@ -109,20 +157,20 @@ base vs fine-tuned, each with and without Boundry knowledge. Claims about model 
 ≥ 3 samples per task and condition, and tasks that measure hallucination (the right answer is "not in this snapshot" or
 "unreleased"), not only abstention.
 
-## 8. Experience capture — Designed
+## 11. Experience capture — Designed
 
 Reuse `boundry.event/1`: an execution is recorded by reference (task, knowledge snapshot ids and context digests used,
 model id, change produced, test/build/deploy results), with verification levels as separate fields — asserted,
 accepted, tested, built, deployed, observed in production. A reviewed, permission-checked export is the only path to
 training data. Customer or private application content is excluded unless its owner's permission is recorded.
 
-## 9. Runtime
+## 12. Runtime
 
 Knowledge runs inside the existing Boundry Intel process. `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` names local git mirrors for
-excerpts; without them answers carry locations but no excerpts, and say so. The application contract evolves from
-version 1 to 2 by `prepare()` (tested); a managed authority needs the regenerated `boundry-intel.contract.json`.
+excerpts; without them answers carry locations but no excerpts, and say so. The application contract (now version 4) evolves
+from any earlier version by `prepare()` (tested); a managed authority needs the regenerated `boundry-intel.contract.json`.
 
-## 10. Decisions
+## 13. Decisions
 
 | Decision | Alternative | Why |
 |---|---|---|
