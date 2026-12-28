@@ -1001,6 +1001,9 @@
           "$ref": "#/$defs/route"
         },
         {
+          "$ref": "#/$defs/recovery"
+        },
+        {
           "$ref": "#/$defs/relationship"
         }
       ]
@@ -1685,6 +1688,99 @@
     "id-route": {
       "type": "string",
       "pattern": "^route:[a-z][a-z0-9-]{1,63}/[a-z][a-z0-9-]{1,63}/[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+    },
+    "recovery": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "recovery"
+        },
+        "id": {
+          "$ref": "#/$defs/id-recovery"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "host": {
+          "$ref": "#/$defs/id-host"
+        },
+        "name": {
+          "enum": [
+            "local-backup",
+            "off-host-copy",
+            "restore-drill"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "succeeded",
+            "failed"
+          ]
+        },
+        "performedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "stamp": {
+          "$ref": "#/$defs/label"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "verified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "booted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copy": {
+          "enum": [
+            "local",
+            "offsite"
+          ]
+        },
+        "secretsIncluded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "host",
+        "name",
+        "outcome",
+        "performedAt"
+      ],
+      "additionalProperties": false
+    },
+    "id-recovery": {
+      "type": "string",
+      "pattern": "^recovery:[a-z][a-z0-9-]{1,63}/(local-backup|off-host-copy|restore-drill)$"
     }
   }
 }
