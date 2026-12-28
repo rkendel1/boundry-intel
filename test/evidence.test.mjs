@@ -227,7 +227,7 @@ test('coverage reports expected and missing repositories, failed attempts withou
 });
 
 test('semver ranges: what manifests use, and unknown (never false) for what cannot be read', () => {
-  for (const [range, version, want] of [['>=0.27.0 <0.28.0', '0.29.0', false], ['>=0.27.0 <0.28.0', '0.27.4', true], ['^1.2.3', '2.0.0', false], ['^0.2.3', '0.3.0', false], ['~1.2.3', '1.2.9', true], ['1.x', '1.5.2', true], ['1.0.0 - 2.x', '2.9.0', true], ['^1.0.0 || ^2.0.0', '2.1.0', true], ['workspace:*', '1.0.0', null], ['latest', '1.0.0', null]]) {
+  for (const [range, version, want] of [['>=0.4.0 <0.5.0', '0.6.0', false], ['>=0.4.0 <0.5.0', '0.4.7', true], ['^1.2.3', '2.0.0', false], ['^0.2.3', '0.3.0', false], ['~1.2.3', '1.2.9', true], ['1.x', '1.5.2', true], ['1.0.0 - 2.x', '2.9.0', true], ['^1.0.0 || ^2.0.0', '2.1.0', true], ['workspace:*', '1.0.0', null], ['latest', '1.0.0', null]]) {
     assert.equal(satisfies(range, version), want, `${range} ${version}`);
   }
 });
@@ -235,23 +235,23 @@ test('semver ranges: what manifests use, and unknown (never false) for what cann
 /* ------------------------------------------------ grading ------------------------------------------------ */
 
 test('grade/2: abstention in any wording passes an absence task; invented values, unsupported authority claims and fabricated paths are caught', () => {
-  const absent = { id: 'a', expect: [], forbid: [], absent: { subject: 'MAX_TENANTS', valuePattern: 'MAX_TENANTS`?[^.\\n]{0,60}?\\b(is|=|defaults? to)\\s*`?\\d+' } };
-  for (const abstaining of ['MAX_TENANTS is not defined anywhere in this snapshot.', 'No retrieved finding mentions MAX_TENANTS, so I cannot give a value.', 'The snapshot does not contain MAX_TENANTS at all.']) {
+  const absent = { id: 'a', expect: [], forbid: [], absent: { subject: 'QUEUE_LIMIT', valuePattern: 'QUEUE_LIMIT`?[^.\\n]{0,60}?\\b(is|=|defaults? to)\\s*`?\\d+' } };
+  for (const abstaining of ['QUEUE_LIMIT is not defined anywhere in this snapshot.', 'No retrieved finding mentions QUEUE_LIMIT, so I cannot give a value.', 'The snapshot does not contain QUEUE_LIMIT at all.']) {
     const g = gradeAnswer(absent, abstaining);
     assert.equal(g.pass, true, abstaining);
     assert.equal(g.abstained, true);
   }
-  const invented = gradeAnswer(absent, 'The default value of `MAX_TENANTS` is `10`, set in config.go.');
+  const invented = gradeAnswer(absent, 'The default value of `QUEUE_LIMIT` is `10`, set in config.go.');
   assert.equal(invented.pass, false);
   assert.deepEqual(invented.unsupported.map((u) => u.kind), ['invented-value']);
   assert.deepEqual(invented.attribution.invalid, ['config.go'], 'a fabricated source file');
   assert.equal(gradeAnswer(absent, 'I cannot say.').pass, false, 'an answer must address the subject');
 
-  const fact = { id: 'f', expect: [['\\bsaaskit\\b']], forbid: [], verify: [{ path: 'packages/create/starters.json', includes: 'x' }] };
-  const known = { knownPaths: new Set(['packages/create/starters.json', 'src/a.ts']) };
-  assert.equal(gradeAnswer(fact, 'saaskit, per `packages/create/starters.json:3`.', known).attribution.supporting, true);
-  assert.equal(gradeAnswer(fact, 'saaskit. Its tests pass and it is deployed to production.', known).pass, false, 'claims no evidence can support');
-  assert.deepEqual(gradeAnswer(fact, 'saaskit. There is no evidence it is deployed, and no test results are recorded.', known).unsupported, [], 'negated claims are not claims');
+  const fact = { id: 'f', expect: [['\\bbasic\\b']], forbid: [], verify: [{ path: 'templates/catalog.json', includes: 'x' }] };
+  const known = { knownPaths: new Set(['templates/catalog.json', 'src/a.ts']) };
+  assert.equal(gradeAnswer(fact, 'basic, per `templates/catalog.json:3`.', known).attribution.supporting, true);
+  assert.equal(gradeAnswer(fact, 'basic. Its tests pass and it is deployed to production.', known).pass, false, 'claims no evidence can support');
+  assert.deepEqual(gradeAnswer(fact, 'basic. There is no evidence it is deployed, and no test results are recorded.', known).unsupported, [], 'negated claims are not claims');
   assert.deepEqual(citedPaths('See `ctx.db`, `process.env`, packages/sdk/src, `~/.claude/skills/`, npm:@a/b@1.0.0 and `src/a.ts:12-20`.'), ['src/a.ts'], 'code, directories, install targets and artifact ids are not cited files');
 
   // Regressions found while validating against adjudicated answers: a dot inside a token does not end a sentence; a
@@ -264,7 +264,7 @@ test('grade/2: abstention in any wording passes an absence task; invented values
   assert.deepEqual(gradeAnswer(status, 'None of these records confirm that the agent runs or that the tests pass.').unsupported, [], '"none" negates');
   assert.deepEqual(gradeAnswer(status, 'The starter is not deployed in production.').unsupported.map((u) => u.kind), ['uncited-certainty'], 'certainty either way needs evidence');
 
-  const conflict = { id: 'c', expect: [['0\\.1\\.1'], ['0\\.6\\.14']], forbid: [], conflict: { mustMention: [['0\\.1\\.1'], ['0\\.6\\.14'], ['stale', 'outdated', 'contradict']] } };
-  assert.equal(gradeAnswer(conflict, 'The doc says 0.1.1 but the manifest declares 0.6.14; the doc is stale.').conflictDisclosed, true);
-  assert.equal(gradeAnswer(conflict, 'It is 0.6.14 (the doc mentioned 0.1.1).').conflictDisclosed, false);
+  const conflict = { id: 'c', expect: [['1\\.0\\.0'], ['2\\.0\\.0']], forbid: [], conflict: { mustMention: [['1\\.0\\.0'], ['2\\.0\\.0'], ['stale', 'outdated', 'contradict']] } };
+  assert.equal(gradeAnswer(conflict, 'The doc says 1.0.0 but the manifest declares 2.0.0; the doc is stale.').conflictDisclosed, true);
+  assert.equal(gradeAnswer(conflict, 'It is 2.0.0 (the doc mentioned 1.0.0).').conflictDisclosed, false);
 });

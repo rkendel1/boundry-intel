@@ -30,7 +30,7 @@ const NON_ASSERTION = /\b(whether|if)\b/i;
 
 /**
  * Where the sentence containing `index` starts: after the last `.`, `!` or `?` that is followed by whitespace, or after
- * a line break. A dot inside a token (`package.json`, `0.6.14`) does not end a sentence.
+ * a line break. A dot inside a token (`package.json`, `1.2.3`) does not end a sentence.
  */
 function sentenceStart(text, index) {
   let start = text.lastIndexOf('\n', index - 1) + 1;
