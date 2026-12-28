@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hashPassword } from '../src/password.mjs';
 /**
  * The operations view: what the read model derives, and who may read it. Evidence goes in through the real ingestion
  * path and comes out through the real HTTP boundary, over a real local FeltDB.
@@ -23,16 +27,16 @@ const OPERATOR = 'o'.repeat(40);
 const READER = 'r'.repeat(40);
 const T0 = '2026-12-28T06:00:00Z';
 
-async function serve({ at = '2026-12-28T07:00:00Z' } = {}) {
+async function serve({ at = '2026-12-28T07:00:00Z', env = {} } = {}) {
   const clock = { at: new Date(at) };
   const now = () => clock.at;
   const h = await harness({ now });
   const registry = new RegistryIngestor(h.db, h.store, { now });
-  const config = resolveRuntimeConfig({ NODE_ENV: 'test', PORT: '0', BOUNDRY_INTEL_OPERATOR_TOKEN: OPERATOR, BOUNDRY_INTEL_READER_TOKEN: READER });
+  const config = resolveRuntimeConfig({ NODE_ENV: 'test', PORT: '0', BOUNDRY_INTEL_OPERATOR_TOKEN: OPERATOR, BOUNDRY_INTEL_READER_TOKEN: READER, ...env });
   const inspector = new IntelInspector({ db: h.db, events: h.events, publishers: h.publishers, registry: h.store, observations: registry, monitor: new IngestionMonitor(), readiness: storageReadiness(h.events), service: { name: 'boundry-intel', version: '0.0.0', startedAt: T0, storage: 'embedded' } });
   const application = createIntelApplication(inspector, { version: '0.0.0' });
   const operations = new OperationsView({ db: h.db, publishers: h.publishers, now, ttlMs: 0 });
-  const server = createServer(createIntelHandler({ config, publishers: h.publishers, events: h.events, registry, store: h.store, readiness: storageReadiness(h.events), application, operations, runs: new CollectionRuns(h.db, { now }), log: () => {} }));
+  const server = createServer(createIntelHandler({ config, publishers: h.publishers, events: h.events, registry, store: h.store, readiness: storageReadiness(h.events), application, operations, runs: new CollectionRuns(h.db, { now }), log: () => {}, now }));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = async (path, { token = READER, name = 'test', method = 'GET' } = {}) => {
@@ -56,7 +60,7 @@ async function serve({ at = '2026-12-28T07:00:00Z' } = {}) {
     const response = await fetch(`${base}/v1/collections`, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
-  return { ...h, clock, get, publisher, report, close: async () => { await new Promise((r) => server.close(r)); await h.close(); } };
+  return { ...h, base, clock, get, publisher, report, close: async () => { await new Promise((r) => server.close(r)); await h.close(); } };
 }
 
 const seen = (at) => observation({ source: { system: 'host' }, observedAt: at });
@@ -262,5 +266,34 @@ test('an open port is reachability only, an endpoint is the application, a comma
     assert.deepEqual(found, ['http:route-down', 'endpoint:unhealthy', 'other:unhealthy']);
   } finally {
     await s.close();
+  }
+});
+
+test('a password gives a session that reads, expires, and ends when the password changes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'intel-password-'));
+  const file = join(dir, 'reader-password');
+  const s = await serve({ env: { BOUNDRY_INTEL_PASSWORD_FILE: file } });
+  const signIn = async (password) => {
+    const response = await fetch(`${s.base}/v1/ops/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }) });
+    return { status: response.status, body: await response.json() };
+  };
+  try {
+    assert.equal((await signIn('anything at all')).body.code, 'PASSWORD_NOT_SET');
+    await writeFile(file, await hashPassword('correct horse battery'));
+    assert.equal((await signIn('wrong horse battery')).status, 401);
+    const { status, body } = await signIn('correct horse battery');
+    assert.equal(status, 200);
+    const read = async (token) => (await s.get('/v1/ops/overview', { token })).status;
+    assert.equal(await read(body.token), 200);
+    assert.equal(await read('correct horse battery'.replace(/ /g, '-')), 401, 'the password itself is not a credential for reads');
+    assert.equal(await read(READER), 200, 'programs keep the read token');
+    s.clock.at = new Date(s.clock.at.getTime() + 13 * 3_600_000);
+    assert.equal(await read(body.token), 401, 'expired');
+    const next = (await signIn('correct horse battery')).body.token;
+    await writeFile(file, await hashPassword('a different password'));
+    assert.equal(await read(next), 401, 'the password changed');
+  } finally {
+    await s.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

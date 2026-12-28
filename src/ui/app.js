@@ -19,7 +19,7 @@ class SignedOut extends Error {}
 async function api(path, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null)).toString();
   const res = await fetch(`/v1/ops/${path}${query ? `?${query}` : ''}`, { headers: { authorization: `Bearer ${session.token}`, 'boundry-operator': session.name } });
-  if (res.status === 401 || res.status === 403) throw new SignedOut('The token was not accepted.');
+  if (res.status === 401 || res.status === 403) throw new SignedOut('Sign in again.');
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.message ?? `The service answered ${res.status}.`);
   return body;
@@ -301,11 +301,24 @@ function signIn(message) {
   document.getElementById('signout').hidden = true;
   document.getElementById('nav').replaceChildren();
   const name = h('input', { name: 'name', required: true, autocomplete: 'username', placeholder: 'Your name (recorded in the access log)' });
-  const token = h('input', { name: 'token', type: 'password', required: true, autocomplete: 'current-password', placeholder: 'Read-only token' });
+  const token = h('input', { name: 'token', type: 'password', required: true, autocomplete: 'current-password', placeholder: 'Password' });
   main.replaceChildren(h('form', {
     class: 'signin',
-    onsubmit: (e) => { e.preventDefault(); sessionStorage.setItem('token', token.value.trim()); sessionStorage.setItem('name', name.value.trim()); render(); },
-  }, h('h1', {}, 'Sign in'), h('p', { class: 'dim' }, 'Use the read-only token. It stays in this browser tab and is sent only to this service.'), message && h('p', { class: 'notice' }, message), name, token, h('button', { type: 'submit' }, 'Sign in')));
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch('/v1/ops/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: token.value }) });
+        const body = await res.json().catch(() => ({}));
+        // With no password set on the service, what was typed is the read token.
+        if (!res.ok && body.code !== 'PASSWORD_NOT_SET') return signIn(res.status === 401 ? 'That password was not accepted.' : body.message ?? `The service answered ${res.status}.`);
+        sessionStorage.setItem('token', res.ok ? body.token : token.value.trim());
+        sessionStorage.setItem('name', name.value.trim());
+        render();
+      } catch (error) {
+        signIn(`Could not sign in: ${error.message}`);
+      }
+    },
+  }, h('h1', {}, 'Sign in'), h('p', { class: 'dim' }, 'Your password is sent only to this service and is not kept by the browser tab.'), message && h('p', { class: 'notice' }, message), name, token, h('button', { type: 'submit' }, 'Sign in')));
 }
 
 function fail(error) {

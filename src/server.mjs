@@ -36,6 +36,7 @@
  * | POST   | `/appport`                      | reader       |
  * | POST   | `/mcp`                          | reader       |
  * | POST   | `/v1/collections`               | publisher    |
+ * | POST   | `/v1/ops/session` (password, for a 12-hour reader session) | the password |
  * | GET    | `/v1/ops/{overview,records,record,findings,changes,sources,runs}` | reader |
  * | GET    | `/`, `/ui/app.js`, `/ui/app.css`| anyone       |
  *
@@ -61,6 +62,7 @@ import { MAX_BATCH } from './acceptance.mjs';
 import { PUBLISHER_SCOPES, PUBLISHER_SUBJECT_KINDS } from './publishers.mjs';
 import { describeConfig } from './config.mjs';
 import { readerIdentity } from './capabilities.mjs';
+import { passwordSessions } from './password.mjs';
 import { subjectOf } from './contract.mjs';
 import { checkRun } from './collections.mjs';
 
@@ -150,7 +152,8 @@ async function readJson(request, maxBodyBytes) {
  */
 export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, operations, runs, monitor, log = defaultLog, now = () => new Date() }) {
   const operatorEnabled = Boolean(config.operatorToken);
-  const credentials = { operatorToken: config.operatorToken, readerToken: config.readerToken ?? null, now };
+  const passwords = passwordSessions({ file: config.passwordFile ?? null, now });
+  const credentials = { operatorToken: config.operatorToken, readerToken: config.readerToken ?? null, passwords, now };
 
   // The inspection surface. Authentication happens twice on purpose: once here, before anything is read (so an
   // unauthenticated caller gets nothing, not even the manifest), and once inside AppPort, which authorizes every
@@ -238,6 +241,21 @@ export function createIntelHandler({ config, publishers, events, registry, store
         return { status: 200, raw: { headers: { 'content-type': file.type, ...UI_HEADERS }, text: file.text } };
       },
     })),
+    {
+      method: 'POST',
+      path: /^\/v1\/ops\/session$/,
+      handle: async (request) => {
+        if (!operations) throw new RequestError(404, 'NOT_FOUND', 'no such route');
+        let password;
+        try { password = JSON.parse(await readText(request)).password; } catch (error) {
+          if (error instanceof RequestError) throw error;
+          throw new RequestError(400, 'BODY_INVALID', 'send {"password": …}');
+        }
+        const answer = await passwords.signIn(password);
+        if (!answer.ok) throw new RequestError(answer.status, answer.code, answer.message);
+        return { status: 200, body: { token: answer.token, expiresAt: answer.expiresAt } };
+      },
+    },
     { method: 'GET', path: /^\/v1\/ops\/overview$/, handle: view(() => operations.overview()) },
     { method: 'GET', path: /^\/v1\/ops\/records$/, handle: view((query) => operations.records(query)) },
     { method: 'GET', path: /^\/v1\/ops\/record$/, handle: view((query) => operations.record(query.id ?? '')) },

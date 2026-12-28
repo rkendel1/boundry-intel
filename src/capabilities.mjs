@@ -264,12 +264,12 @@ const NAME = /^[^\u0000-\u001f\u007f]{1,200}$/;
  *
  * @returns {{ ok: true, identity: { principal: object, session: object } } | { ok: false, status: number, code: string, message: string }}
  */
-export function readerIdentity(headers, { operatorToken, readerToken, now = () => new Date() }) {
+export function readerIdentity(headers, { operatorToken, readerToken, passwords, now = () => new Date() }) {
   if (!operatorToken && !readerToken) return { ok: false, status: 404, code: 'NOT_FOUND', message: 'no read credential is configured on this service' };
   const header = headers.authorization;
   const match = typeof header === 'string' ? /^Bearer\s+(\S+)$/i.exec(header.trim()) : null;
   const presented = match?.[1];
-  const role = presented && operatorToken && sameToken(presented, operatorToken) ? 'operator' : presented && readerToken && sameToken(presented, readerToken) ? 'reader' : null;
+  const role = presented && operatorToken && sameToken(presented, operatorToken) ? 'operator' : presented && ((readerToken && sameToken(presented, readerToken)) || passwords?.accepts(presented)) ? 'reader' : null;
   if (!role) return { ok: false, status: 401, code: 'UNAUTHENTICATED', message: 'a reader or operator token is required' };
   const who = typeof headers['boundry-operator'] === 'string' ? headers['boundry-operator'].trim() : '';
   if (!who || !NAME.test(who)) return { ok: false, status: 400, code: 'OPERATOR_UNNAMED', message: 'the Boundry-Operator header must name the caller (one line, at most 200 characters), so every read is attributable' };
