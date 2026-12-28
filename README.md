@@ -257,6 +257,11 @@ a collection name. How to connect, read, export and diagnose: [`docs/operator-gu
 routes and certificates, coverage gaps, changes, sources, and a page per record with its evidence and history. The page
 holds no data; it reads `/v1/ops/*` with the reader token and name its user types in (kept in that browser tab only).
 
+**Signing in with a password.** Set one on the server (asked twice, not shown, stored only as a scrypt hash beside the
+data, no restart needed): `docker exec -it boundry-intel node src/password.mjs`. The sign-in page then takes your name
+and that password and gets a session that lasts 12 hours; changing the password or restarting ends sessions. The reader
+token remains for programs.
+
 `src/operations.mjs` derives everything from records, observations and publishers and stores nothing. Three rules are
 worth knowing before trusting what it shows:
 

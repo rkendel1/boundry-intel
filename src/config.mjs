@@ -15,6 +15,7 @@
  * Nothing here contacts the network: resolving the configuration is pure over the environment, so a misconfiguration
  * is found before a socket is opened and can be reported as a configuration error rather than an outage.
  */
+import { dirname, join } from 'node:path';
 import { resolveFeltDBDeployment } from '@feltdb/core';
 
 /** Modes that keep data only for as long as the process or its container lives. */
@@ -94,6 +95,8 @@ export function resolveRuntimeConfig(env = process.env) {
   // service holds without holding the token that issues and revokes publisher keys. Optional: the operator token reads
   // too. It must not equal the operator token, or "read-only" would be a label rather than a boundary.
   const readerToken = trimmed(env.BOUNDRY_INTEL_READER_TOKEN) ?? null;
+  // Where the hash of the operations view's password is kept (`src/password.mjs`): beside embedded storage, on its volume.
+  const passwordFile = trimmed(env.BOUNDRY_INTEL_PASSWORD_FILE) ?? (embeddedOk ? join(dirname(embeddedPath), 'reader-password') : null);
   // Optional: a JSON file naming git checkouts of ingested repositories, so knowledge answers can carry excerpts.
   const knowledgeSources = trimmed(env.BOUNDRY_INTEL_KNOWLEDGE_SOURCES) ?? null;
   if (readerToken && readerToken.length < 32) problems.push('BOUNDRY_INTEL_READER_TOKEN must be at least 32 characters.');
@@ -127,6 +130,7 @@ export function resolveRuntimeConfig(env = process.env) {
     port,
     operatorToken,
     readerToken,
+    passwordFile,
     knowledgeSources,
     maxBodyBytes,
     requestTimeoutMs,
