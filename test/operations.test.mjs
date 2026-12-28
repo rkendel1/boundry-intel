@@ -12,6 +12,7 @@ import { createIntelApplication } from '../src/capabilities.mjs';
 import { IngestionMonitor, IntelInspector } from '../src/inspection.mjs';
 import { RegistryIngestor } from '../src/ingestion.mjs';
 import { OperationsView } from '../src/operations.mjs';
+import { CollectionRuns } from '../src/collections.mjs';
 import { storageReadiness } from '../src/main.mjs';
 import { docs, harness, observation, provenance } from './support.mjs';
 
@@ -31,7 +32,7 @@ async function serve({ at = '2026-12-28T07:00:00Z' } = {}) {
   const inspector = new IntelInspector({ db: h.db, events: h.events, publishers: h.publishers, registry: h.store, observations: registry, monitor: new IngestionMonitor(), readiness: storageReadiness(h.events), service: { name: 'boundry-intel', version: '0.0.0', startedAt: T0, storage: 'embedded' } });
   const application = createIntelApplication(inspector, { version: '0.0.0' });
   const operations = new OperationsView({ db: h.db, publishers: h.publishers, now, ttlMs: 0 });
-  const server = createServer(createIntelHandler({ config, publishers: h.publishers, events: h.events, registry, store: h.store, readiness: storageReadiness(h.events), application, operations, log: () => {} }));
+  const server = createServer(createIntelHandler({ config, publishers: h.publishers, events: h.events, registry, store: h.store, readiness: storageReadiness(h.events), application, operations, runs: new CollectionRuns(h.db, { now }), log: () => {} }));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = async (path, { token = READER, name = 'test', method = 'GET' } = {}) => {
@@ -51,7 +52,11 @@ async function serve({ at = '2026-12-28T07:00:00Z' } = {}) {
       },
     };
   };
-  return { ...h, clock, get, publisher, close: async () => { await new Promise((r) => server.close(r)); await h.close(); } };
+  const report = async (key, body) => {
+    const response = await fetch(`${base}/v1/collections`, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  return { ...h, clock, get, publisher, report, close: async () => { await new Promise((r) => server.close(r)); await h.close(); } };
 }
 
 const seen = (at) => observation({ source: { system: 'host' }, observedAt: at });
@@ -186,6 +191,27 @@ test('a record that stops being seen, and a source that stops collecting, are no
     assert.deepEqual(await state(), { control: 'overdue', other: 'not-seen', 'host-1': 'overdue' });
     const source = (await s.get('/v1/ops/sources')).body.sources.find((x) => x.subject === HOST);
     assert.deepEqual([source.state, source.notSeen, source.lastCollectedAt], ['overdue', 2, T1]);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a collector reports failed and partial runs, only as itself, and reasons are stripped of credentials', async () => {
+  const s = await serve();
+  try {
+    const { host } = await populate(s);
+    const run = { collectedAt: '2026-12-28T06:30:00Z', ok: false, accepted: 3, failed: 1, incomplete: [`docker: refused Bearer abc.def and ${host.key}`], run: 'https://ci.example/1' };
+    assert.equal((await s.report(null, run)).status, 401);
+    assert.equal((await s.report(READER, run)).status, 401, 'a reader cannot report');
+    assert.equal((await s.report(host.key, { ...run, documents: [] })).status, 422);
+    assert.equal((await s.report(host.key, { ...run, run: 'javascript:alert(1)' })).status, 422);
+    assert.equal((await s.report(host.key, run)).status, 201);
+    assert.equal((await s.report(host.key, run)).status, 200, 'a resend is unchanged');
+    const sources = (await s.get('/v1/ops/sources')).body.sources;
+    const reported = sources.find((x) => x.publisherId === host.id);
+    assert.deepEqual([reported.lastRun.ok, reported.lastRun.failed, reported.lastRun.incomplete], [false, 1, ['docker: refused [redacted] and [redacted]']]);
+    assert.equal(sources.find((x) => x.publisherId !== host.id).lastRun, null, 'no report is not a success');
+    assert.equal((await s.get(`/v1/ops/runs?source=${host.id}`)).body.runs.length, 1);
   } finally {
     await s.close();
   }

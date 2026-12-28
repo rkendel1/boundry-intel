@@ -81,9 +81,11 @@ views.overview = async () => {
   const o = await api('overview');
   const list = (query, text) => h('a', { href: `#/records?${new URLSearchParams(query)}` }, text);
   const overdue = o.sources.filter((s) => s.state !== 'current');
+  const failing = o.sources.filter((s) => s.lastRun && (!s.lastRun.ok || s.lastRun.incomplete.length));
   return [
     h('h1', {}, 'Overview'),
     h('p', { class: 'dim' }, 'As of ', when(o.at), '. Counts are of records held; a record existing does not mean the thing it describes is healthy.'),
+    failing.length > 0 && h('div', { class: 'notice' }, `${failing.length} source(s) reported a failed or incomplete last run: `, failing.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
     overdue.length > 0 && h('div', { class: 'notice' }, `${overdue.length} source(s) have not collected on schedule, so their records may be out of date: `, overdue.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
     h('div', { class: 'columns' },
       h('section', {}, h('h2', {}, 'Needs attention'),
@@ -199,13 +201,21 @@ views.sources = async () => {
   const s = await api('sources');
   return [
     h('h1', {}, 'Sources and collection'),
-    h('p', { class: 'dim' }, 'A source is one publisher identity. “Expected every” is this view’s configured expectation of the deployed schedules, not something the source declares. Failed or attempted runs are not recorded in the registry yet; only what arrived is shown.'),
-    table(['Source', 'Systems', 'Records', 'Missing from latest run', 'Last successful submission', 'Expected every', 'State'], s.sources.map((x) => [
+    h('p', { class: 'dim' }, 'A source is one publisher identity. “Expected every” is this view’s configured expectation of the deployed schedules, not something the source declares. “Last run” is the collector’s own report; a source with none has not reported, which is not the same as succeeding.'),
+    table(['Source', 'Systems', 'Records', 'Missing from latest run', 'Last data received', 'Last run', 'Expected every', 'State'], s.sources.map((x) => [
       h('a', { href: `#/records?source=${encodeURIComponent(x.publisherId)}` }, x.name), x.systems.join(', ') || '—', x.records, x.notSeen ? h('a', { href: `#/records?source=${encodeURIComponent(x.publisherId)}&currency=not-seen` }, x.notSeen) : 0,
-      x.lastCollectedAt ? when(x.lastCollectedAt) : 'never', x.expectedHours ? `${x.expectedHours} h` : '—', tag(x.state.replace('-', ' '), x.state === 'current' ? 'ok' : 'warn')])),
+      x.lastCollectedAt ? when(x.lastCollectedAt) : 'never', lastRun(x), x.expectedHours ? `${x.expectedHours} h` : '—', tag(x.state.replace('-', ' '), x.state === 'current' ? 'ok' : 'warn')])),
+    s.sources.filter((x) => x.lastRun?.incomplete.length).map((x) => [h('h2', {}, `Not collected in the last run: ${x.name}`), h('ul', {}, x.lastRun.incomplete.map((reason) => h('li', {}, reason)))]),
     h('h2', {}, 'Coverage'),
     table(['System', 'Would tell us', 'Records'], s.expected.map((e) => [e.system, e.holds, e.records || tag('none collected', 'warn')])),
   ];
+};
+
+const lastRun = (source) => {
+  const run = source.lastRun;
+  if (!run) return h('span', { class: 'dim' }, 'none reported');
+  const state = !run.ok || run.failed ? tag(run.failed ? `${run.failed} refused or failed` : 'failed', 'bad') : run.incomplete.length ? tag(`${run.incomplete.length} not collected`, 'warn') : tag('complete', 'ok');
+  return [state, ' ', `${run.accepted} accepted · `, when(run.collectedAt), run.run ? [' · ', external(run.run, 'run')] : ''];
 };
 
 views.record = async (id) => {

@@ -12,6 +12,7 @@
  *   value (image digest or reference, full or 12+ character commit, published port), and the rule is given. There are no dependency
  *   links: no record states one.
  */
+import { RUN_COLLECTIONS } from './collections.mjs';
 import { OBSERVATION_COLLECTIONS } from './ingestion.mjs';
 import { COLLECTIONS } from './store.mjs';
 
@@ -81,6 +82,10 @@ export class OperationsView {
     await this.#refreshObservations();
     const [rows, publisherList] = await Promise.all([this.#all(COLLECTIONS.records), this.#publishers.list()]);
     this.#built = build(rows, [...this.#latest.values()], [...this.#commits.values()], publisherList, this.#now());
+    for (const source of this.#built.sources) {
+      const [last] = (await this.#db.query({ collection: RUN_COLLECTIONS.runs, where: [{ field: 'publisherId', eq: source.publisherId }], orderBy: [{ field: 'collectedAt', direction: 'desc' }], limit: 1 })).records;
+      source.lastRun = last ? runView(last) : null;
+    }
     this.#builtAt = this.#now().getTime();
     return this.#built;
   }
@@ -174,6 +179,12 @@ export class OperationsView {
     return { total: revised.length, offset: from, changes };
   }
 
+  /** The reports one source made of its runs, newest first. */
+  async runs({ source, limit = 20 } = {}) {
+    const found = await this.#all(RUN_COLLECTIONS.runs, [{ field: 'publisherId', eq: source ?? '' }]);
+    return { runs: found.sort((a, b) => (a.collectedAt < b.collectedAt ? 1 : -1)).slice(0, Math.min(200, Math.max(1, Number(limit) || 20))).map(runView) };
+  }
+
   async sources() {
     const m = await this.#model();
     return { sources: m.sources, expected: EXPECTED_SYSTEMS.map(([system, holds]) => ({ system, holds, records: m.items.filter((i) => i.sourceSystem === system).length })), expectedHours: EXPECTED_HOURS };
@@ -181,6 +192,8 @@ export class OperationsView {
 }
 
 const summaryLink = (l, to) => ({ id: l.to, kind: to.kind, title: to.title, relation: l.relation, direction: l.direction, basis: l.basis, health: to.facts.health ?? null, state: to.facts.state ?? null });
+
+const runView = (r) => ({ collectedAt: r.collectedAt, receivedAt: r.receivedAt, ok: r.ok, accepted: r.accepted, failed: r.failed, incomplete: JSON.parse(r.incomplete), run: r.run ?? null });
 
 /** Fields that differ between two versions of a document, ignoring when it was said. */
 export function differences(before, after) {

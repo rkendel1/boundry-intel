@@ -35,7 +35,8 @@
  * | GET    | `/appport/manifest`             | reader       |
  * | POST   | `/appport`                      | reader       |
  * | POST   | `/mcp`                          | reader       |
- * | GET    | `/v1/ops/{overview,records,record,changes,sources}` | reader |
+ * | POST   | `/v1/collections`               | publisher    |
+ * | GET    | `/v1/ops/{overview,records,record,changes,sources,runs}` | reader |
  * | GET    | `/`, `/ui/app.js`, `/ui/app.css`| anyone       |
  *
  * The last row is the operations view: a static page that holds no data and no credential. Everything it shows it
@@ -61,6 +62,7 @@ import { PUBLISHER_SCOPES, PUBLISHER_SUBJECT_KINDS } from './publishers.mjs';
 import { describeConfig } from './config.mjs';
 import { readerIdentity } from './capabilities.mjs';
 import { subjectOf } from './contract.mjs';
+import { checkRun } from './collections.mjs';
 
 /** The operations view's files, read once. Nothing outside this list is served. */
 const UI = Object.freeze(Object.fromEntries(
@@ -140,12 +142,13 @@ async function readJson(request, maxBodyBytes) {
  *   readiness: () => Promise<{ ready: boolean, detail?: string }>,
  *   application?: import('@appport/core').AppPortApplication,
  *   operations?: import('./operations.mjs').OperationsView,
+ *   runs?: import('./collections.mjs').CollectionRuns,
  *   monitor?: import('./inspection.mjs').IngestionMonitor,
  *   log?: (entry: object) => void,
  *   now?: () => Date,
  * }} parts
  */
-export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, operations, monitor, log = defaultLog, now = () => new Date() }) {
+export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, operations, runs, monitor, log = defaultLog, now = () => new Date() }) {
   const operatorEnabled = Boolean(config.operatorToken);
   const credentials = { operatorToken: config.operatorToken, readerToken: config.readerToken ?? null, now };
 
@@ -240,6 +243,7 @@ export function createIntelHandler({ config, publishers, events, registry, store
     { method: 'GET', path: /^\/v1\/ops\/record$/, handle: view((query) => operations.record(query.id ?? '')) },
     { method: 'GET', path: /^\/v1\/ops\/changes$/, handle: view((query) => operations.changes(query)) },
     { method: 'GET', path: /^\/v1\/ops\/sources$/, handle: view(() => operations.sources()) },
+    { method: 'GET', path: /^\/v1\/ops\/runs$/, handle: view((query) => operations.runs(query)) },
 
     // ── Liveness and readiness ───────────────────────────────────────────────
     {
@@ -384,6 +388,26 @@ export function createIntelHandler({ config, publishers, events, registry, store
         if (id !== publisher.subject && !(record && subjectOf(record.document) === publisher.subject)) throw new RequestError(403, 'REGISTRY_SUBJECT_FORBIDDEN', 'a publisher may only read its own subject');
         if (!record) throw new RequestError(404, 'NOT_FOUND', 'nothing is recorded under this id');
         return { status: 200, body: { record, history: await store.history(id), observations: await registry.observations(id) } };
+      },
+    },
+
+    // ── Collection run reports (src/collections.mjs): a publisher's own account of a run ──────────────────────
+    {
+      method: 'POST',
+      path: /^\/v1\/collections$/,
+      handle: async (request) => {
+        if (!runs) throw new RequestError(404, 'NOT_FOUND', 'no such route');
+        const key = bearer(request);
+        const publisher = key ? await publishers.authenticate(key) : null;
+        if (!publisher) throw new RequestError(401, 'PUBLISHER_UNAUTHENTICATED', 'a publisher key is required');
+        if (!publisher.scopes.includes('registry:assert')) throw new RequestError(403, 'PUBLISHER_SCOPE', 'this key may not report collection runs');
+        const body = await readJson(request, config.maxBodyBytes);
+        const issues = checkRun(body, { now: now() });
+        if (issues.length) throw new RequestError(422, 'REPORT_INVALID', issues.join('; '));
+        const answer = await runs.record(publisher.publisherId, body);
+        await publishers.touch(publisher.publisherId);
+        log({ event: 'registry.collection', publisherId: publisher.publisherId, ok: body.ok, accepted: body.accepted, failed: body.failed, at: now().toISOString() });
+        return { status: answer.status === 'recorded' ? 201 : 200, body: answer };
       },
     },
 
