@@ -304,8 +304,12 @@ outbound HTTPS to `registry.npmjs.org`.
 | Embedded store | nothing to do: `prepare(db)` evolves an existing version 1, 2 or 3 store to version 4 on start (tested in `test/knowledge.test.mjs`) | the process governs a local store |
 | Managed authority | publish and promote the regenerated `boundry-intel.contract.json` (§6) before deploying the new process | an authority enforces only a published contract |
 | Git | the image installs `git` (Dockerfile); mount read-only git mirrors of the repositories to serve and name them in `BOUNDRY_INTEL_KNOWLEDGE_SOURCES` | ingestion and excerpts read git objects |
-| Ingest | `npm run knowledge -- sync --config <sources file> --data <store>` against the same store, or `ingest --dir … --repository owner/name` | no schedule exists yet; scheduling is future work |
-| Verify | `POST /mcp tools/list` lists `intel_knowledge_context`, `intel_knowledge_snapshots`, `intel_knowledge_source`; `intel.datasets.list` counts `knowledge_*` | proves the capability and the data are live |
+| Ingest | `docker exec boundry-intel node scripts/knowledge.mjs --service-store sync`, hourly through `deploy/hetzner/sync-knowledge.sh` and its systemd timer | `--service-store` opens the store the service resolves (path **and** namespace); `--data <dir>` alone opens namespace `boundry-intel`, which the service does not read |
+| Verify | `POST /mcp tools/list` lists the four `intel_knowledge_*` tools; `intel_knowledge_coverage` lists every source repository as current | proves the capability and the data are live |
+
+The deployment at `https://knowledge.boundry.company` (same container, a read-only Caddy site, mirrors, sync timer) is
+[`runbooks/deploy-knowledge-boundry-company.md`](runbooks/deploy-knowledge-boundry-company.md), scripted by
+`deploy/hetzner/deploy-knowledge.sh` (tested against a stand-in Docker in `test/deploy.test.mjs`).
 
 **Not verified:** none of this has been run on the live host. The read surface itself is still unverified there (§11).
 Mirrors of private repositories make the units of those repositories as private as the repositories: serve them only

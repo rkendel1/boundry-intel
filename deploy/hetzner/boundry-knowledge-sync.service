@@ -1,0 +1,13 @@
+[Unit]
+Description=Boundry knowledge: fetch repository mirrors and ingest new commits
+Documentation=https://github.com/rkendel1/boundry-intel/blob/main/docs/runbooks/deploy-knowledge-boundry-company.md
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/boundry-intel/bin/sync-knowledge.sh
+# Mirrors fetch over the network and ingestion can take minutes on a cold store; never let a stuck run pile up.
+TimeoutStartSec=30min
+Nice=10

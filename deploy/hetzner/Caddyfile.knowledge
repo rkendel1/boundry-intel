@@ -1,0 +1,21 @@
+# knowledge.boundry.company: Boundry knowledge for models and agents. Add this block to /etc/caddy/Caddyfile on the host
+# that runs the boundry-intel container (it proxies to the same container as the existing Boundry Intel site).
+#
+# Only the read surface is served on this name: health and readiness, AppPort discovery and calls, and MCP. Event
+# ingestion and operator routes (/v1/*) are not, so this name exposes nothing that can write. Every read route still
+# requires the reader (or operator) token and a Boundry-Operator name; that is enforced by the service, not here.
+#
+# TLS: Caddy obtains the certificate itself (HTTP-01 / TLS-ALPN-01), so the DNS record must be DNS only (grey cloud) and
+# ports 80 and 443 open, as for the other boundry.company sites on this host.
+knowledge.boundry.company {
+	encode zstd gzip
+
+	@read path /health /ready /.well-known/appport /appport /appport/* /mcp
+	handle @read {
+		reverse_proxy 127.0.0.1:21010
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
