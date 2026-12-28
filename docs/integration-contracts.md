@@ -229,6 +229,11 @@ stay in `history`. Nothing here says a build was deployed. `repository` document
 repository reusing the name is refused (`registry.identity.changed`). `GET /v1/registry` lists every current record about
 the publisher's subject, with `truncated` when the listing is not complete.
 
+**Builds and deployments** from a deployment ledger are records about the deployed service's repository too. A `build`
+is what a release was made of (commit, image digests); a `deployment` is one attempt as the ledger records it, with the
+ledger positions and last entry hash it was read from. The ledger stays the authority. No `outcome` states that the
+software is healthy now. A publisher cannot write a record whose current subject is not its own.
+
 `GET /v1/registry/<url-encoded id>` reads back the record, its history and its observations, for the publisher of that
 subject. Readers get the same through `intel.registry.get`, which now also returns `observations`.
 
