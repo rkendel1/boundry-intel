@@ -6,7 +6,7 @@
  * capability request (export is that same request, paged), so the CLI, an agent over MCP and any AppPort client see
  * the same contract, the same limits and the same authorization. It never touches a database.
  *
- *   BOUNDRY_INTEL_URL       service base URL (default https://intel.trythissoftware.com)
+ *   BOUNDRY_INTEL_URL       service base URL (default https://registry.boundry.company)
  *   BOUNDRY_INTEL_TOKEN     reader token (or the operator token)
  *   BOUNDRY_INTEL_AS        your name, sent as Boundry-Operator so the read is attributable
  *
@@ -123,7 +123,7 @@ export async function run(argv, env = process.env, io = { out: (s) => process.st
     io.out(`${USAGE}\n`);
     return command ? 0 : 2;
   }
-  const api = client({ url: env.BOUNDRY_INTEL_URL || 'https://intel.trythissoftware.com', token: env.BOUNDRY_INTEL_TOKEN, as: env.BOUNDRY_INTEL_AS });
+  const api = client({ url: env.BOUNDRY_INTEL_URL || 'https://registry.boundry.company', token: env.BOUNDRY_INTEL_TOKEN, as: env.BOUNDRY_INTEL_AS });
   const print = (value) => io.out(`${JSON.stringify(value, null, 2)}\n`);
   const needsAuth = command !== 'health';
   if (needsAuth && (!env.BOUNDRY_INTEL_TOKEN || !env.BOUNDRY_INTEL_AS)) {

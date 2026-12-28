@@ -1,0 +1,10 @@
+# registry.boundry.company: Boundry Intel. Add this block to /etc/caddy/Caddyfile on the host that runs the boundry-intel
+# container, then `systemctl reload caddy`. Every route is served (publishers ingest at /v1/*); the service authenticates
+# each one, not Caddy.
+#
+# TLS: Caddy obtains the certificate itself (HTTP-01 / TLS-ALPN-01), so the DNS record must be DNS only (grey cloud) and
+# ports 80 and 443 open, as for the other boundry.company sites on this host.
+registry.boundry.company {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:21010
+}
