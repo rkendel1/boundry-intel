@@ -19,10 +19,12 @@
  * | `knowledge_snapshots`, `knowledge_files`,       | `knowledge/store.mjs`| ingested repository snapshots and the      |
  * | `knowledge_units`                               |                      | located units extracted from them          |
  * | `knowledge_artifacts`, `knowledge_artifact_files` | `knowledge/store.mjs` | published release artifacts (evidence)   |
+ * | `registry_observations`                         | `ingestion.mjs`      | every accepted registry submission         |
  *
  * Version 2 added the three knowledge collections; version 3 added `knowledge_artifacts` and
  * `knowledge_artifact_files` (release evidence); version 4 added `knowledge_test_runs`, `knowledge_test_results` (execution
- * evidence) and `knowledge_ingestions` (every ingestion attempt). Each changed nothing else: every earlier collection, field and index is
+ * evidence) and `knowledge_ingestions` (every ingestion attempt); version 5 added `registry_observations` (every
+ * observation a publisher submitted to the registry). Each changed nothing else: every earlier collection, field and index is
  * identical, so an earlier store evolves without rewriting a record.
  */
 import { defineStateContract } from '@feltdb/core';
@@ -31,15 +33,16 @@ import { REGISTRY_COLLECTION_SPEC } from './store.mjs';
 import { PUBLISHER_COLLECTION_SPEC } from './publishers.mjs';
 import { EVENT_COLLECTION_SPEC } from './acceptance.mjs';
 import { KNOWLEDGE_COLLECTION_SPEC } from './knowledge/store.mjs';
+import { OBSERVATION_COLLECTION_SPEC } from './ingestion.mjs';
 
 export const APPLICATION_NAME = 'boundry-intel';
-export const APPLICATION_VERSION = 4;
+export const APPLICATION_VERSION = 5;
 
 /** Every collection of the Boundry Intel application, with the field and index declarations of its owning module. */
 export const BOUNDRY_INTEL_CONTRACT = Object.freeze({
   name: APPLICATION_NAME,
   version: APPLICATION_VERSION,
-  collections: Object.freeze({ ...REGISTRY_COLLECTION_SPEC, ...PUBLISHER_COLLECTION_SPEC, ...EVENT_COLLECTION_SPEC, ...KNOWLEDGE_COLLECTION_SPEC }),
+  collections: Object.freeze({ ...REGISTRY_COLLECTION_SPEC, ...PUBLISHER_COLLECTION_SPEC, ...EVENT_COLLECTION_SPEC, ...KNOWLEDGE_COLLECTION_SPEC, ...OBSERVATION_COLLECTION_SPEC }),
 });
 
 export const boundryIntelStateContract = () => defineStateContract(BOUNDRY_INTEL_CONTRACT);

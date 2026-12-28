@@ -22,6 +22,7 @@ export {
   authorizes,
 } from './publishers.mjs';
 export { EventAcceptor, EVENT_COLLECTIONS, EVENT_COLLECTION_SPEC, MAX_BATCH, eventKey } from './acceptance.mjs';
+export { RegistryIngestor, OBSERVATION_COLLECTIONS, OBSERVATION_COLLECTION_SPEC, OUTCOMES, checkSubmission } from './ingestion.mjs';
 export { APPPORT_FEEDBACK_EXTENSION, acceptorTransport, feedbackEvent, feedbackEventId, feedbackMapping } from './appport-feedback.mjs';
 export {
   EVENT_SCHEMA,

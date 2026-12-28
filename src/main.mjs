@@ -23,6 +23,7 @@ import { prepare } from './application.mjs';
 import { EventAcceptor } from './acceptance.mjs';
 import { PublisherDirectory } from './publishers.mjs';
 import { RegistryStore } from './store.mjs';
+import { RegistryIngestor } from './ingestion.mjs';
 import { IngestionMonitor, IntelInspector } from './inspection.mjs';
 import { createIntelApplication } from './capabilities.mjs';
 import { assertPersistentMount, describeConfig, resolveRuntimeConfig, ConfigurationError } from './config.mjs';
@@ -109,6 +110,8 @@ export async function main() {
   const publishers = new PublisherDirectory(db);
   const events = new EventAcceptor(db, publishers);
   const readiness = storageReadiness(events);
+  const store = new RegistryStore(db);
+  const registry = new RegistryIngestor(db, store);
   const startedAt = new Date().toISOString();
 
   // The read surface: the same stores, read through one inspector, published as an AppPort application (and, from it,
@@ -119,7 +122,8 @@ export async function main() {
     db,
     events,
     publishers,
-    registry: new RegistryStore(db),
+    registry: store,
+    observations: registry,
     monitor,
     readiness,
     service: { name: 'boundry-intel', version, startedAt, storage: describeConfig(config).storage },
@@ -144,6 +148,8 @@ export async function main() {
     config,
     publishers,
     events,
+    registry,
+    store,
     readiness,
     application,
     monitor,
@@ -152,7 +158,7 @@ export async function main() {
       await db.close?.().catch(() => {});
     },
   });
-  return { ...running, db, config, publishers, events, inspector, application };
+  return { ...running, db, config, publishers, events, registry, store, inspector, application };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

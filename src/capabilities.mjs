@@ -156,7 +156,7 @@ export function intelCapabilities(inspector, { onRead = () => {}, knowledge = nu
     ),
     read(
       'intel.registry.get',
-      'One registry record by registry id, with every earlier revision and every relationship that names it.',
+      'One registry record by registry id, with every earlier revision, every relationship that names it, and its latest observations (who submitted it, when the source was read, at which commit, and what each submission did to the record).',
       obj({ id: id('Registry id, e.g. product:feltdb.') }, ['id']),
       { ...open, required: ['record', 'history', 'relationships'] },
       async (args) => found(await inspector.getRegistry(args), 'registry record'),
