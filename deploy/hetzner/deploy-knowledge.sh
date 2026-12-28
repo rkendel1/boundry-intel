@@ -23,7 +23,8 @@ READY_ATTEMPTS=${READY_ATTEMPTS:-60}   # 2 s apart: two minutes by default
 SOURCES="$BASE/knowledge-sources.json"
 say() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
 
-[ "$(id -u)" = 0 ] || { say "run as root"; exit 1; }
+# REQUIRE_ROOT=0 exists for the tests (test/deploy.test.mjs), which run unprivileged with a stand-in docker.
+[ "${REQUIRE_ROOT:-1}" = 0 ] || [ "$(id -u)" = 0 ] || { say "run as root"; exit 1; }
 [ -f Dockerfile ] && [ -f scripts/backup.sh ] || { say "run from the uploaded build context ($BASE/src-build)"; exit 1; }
 [ -f "$BASE/env" ] || { say "$BASE/env is missing (the service's environment file)"; exit 1; }
 [ -f "$SOURCES" ] || { say "$SOURCES is missing: copy deploy/hetzner/knowledge-sources.example.json there and list the repositories"; exit 1; }

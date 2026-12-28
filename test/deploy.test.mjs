@@ -61,7 +61,7 @@ function sh(script, options) {
   });
 }
 
-const env = (sb, extra = {}) => ({ PATH: `${sb.bin}:${process.env.PATH}`, HOME: process.env.HOME, FAKE_DOCKER_STATE: sb.state, FAKE_DOCKER_LOG: sb.log, ...extra });
+const env = (sb, extra = {}) => ({ PATH: `${sb.bin}:${process.env.PATH}`, HOME: process.env.HOME, FAKE_DOCKER_STATE: sb.state, FAKE_DOCKER_LOG: sb.log, REQUIRE_ROOT: '0', ...extra });
 
 function prerequisites(sb, port) {
   writeFileSync(join(sb.base, 'env'), `NODE_ENV=development\nBOUNDRY_INTEL_OPERATOR_TOKEN=${'o'.repeat(40)}\nBOUNDRY_INTEL_READER_TOKEN=${'r'.repeat(40)}\n`);
@@ -112,6 +112,19 @@ test('deploy: when the new image never becomes ready, the previous image is put 
     assert.ok(c.running);
   } finally {
     await ready.close();
+    sb.close();
+  }
+});
+
+test('deploy: refuses to run unprivileged unless told it may (the host runs it as root)', () => {
+  if (process.getuid?.() === 0) return; // as root the guard passes, which is the point; nothing to observe
+  const sb = sandbox();
+  try {
+    const r = spawnSync('sh', [join(ROOT, 'deploy/hetzner/deploy-knowledge.sh')], { cwd: ROOT, env: env(sb, { BASE: sb.base, REQUIRE_ROOT: '1' }), encoding: 'utf8' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /run as root/);
+    assert.deepEqual(sb.calls(), []);
+  } finally {
     sb.close();
   }
 });
