@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://boundry.company/schemas/boundry-registry-1.schema.json",
   "title": "Boundry Intel registry document (boundry.registry/1)",
-  "description": "A closed, versioned statement about one thing in the Boundry ecosystem (a product, product version, GitHub repository, capability or integration identity) or one explicit relationship between two of them, with provenance: where it came from, who asserted it, when, and whether it is a reference to an authority or Boundry's own observation. The registry never stores the authority's data. Cross-field rules the schema cannot express (derived ids, relationship endpoint kinds, the credential floor, the future bound on observedAt) are the reference validator's (src/contract.mjs).",
+  "description": "A closed, versioned statement about one thing in the Boundry ecosystem (a product, product version, GitHub repository, one of its releases or CI workflows, capability or integration identity) or one explicit relationship between two of them, with provenance: where it came from, who asserted it, when, and whether it is a reference to an authority or Boundry's own observation. The registry never stores the authority's data. Cross-field rules the schema cannot express (derived ids, relationship endpoint kinds, the credential floor, the future bound on observedAt) are the reference validator's (src/contract.mjs).",
   "$ref": "#/$defs/document",
   "$defs": {
     "identifier": {
@@ -329,6 +329,21 @@
         },
         "archived": {
           "type": "boolean"
+        },
+        "hostId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ownerType": {
+          "enum": [
+            "user",
+            "organization"
+          ]
+        },
+        "currentName": {
+          "type": "string",
+          "maxLength": 201,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"
         }
       },
       "required": [
@@ -961,6 +976,12 @@
           "$ref": "#/$defs/integration"
         },
         {
+          "$ref": "#/$defs/release"
+        },
+        {
+          "$ref": "#/$defs/workflow"
+        },
+        {
           "$ref": "#/$defs/relationship"
         }
       ]
@@ -992,6 +1013,159 @@
     "id-event": {
       "type": "string",
       "pattern": "^event:[a-z][a-z0-9-]{1,63}:[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$"
+    },
+    "release": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "release"
+        },
+        "id": {
+          "$ref": "#/$defs/id-release"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "repository": {
+          "$ref": "#/$defs/id-repository"
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\s\\u0000-\\u001f\\u007f]+$"
+        },
+        "source": {
+          "enum": [
+            "release",
+            "tag"
+          ]
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$"
+        },
+        "publishedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "prerelease": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "repository",
+        "tag",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "workflow": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "workflow"
+        },
+        "id": {
+          "$ref": "#/$defs/id-workflow"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "repository": {
+          "$ref": "#/$defs/id-repository"
+        },
+        "workflowId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "$ref": "#/$defs/label"
+        },
+        "path": {
+          "$ref": "#/$defs/label"
+        },
+        "run": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "queued",
+                "in_progress",
+                "completed",
+                "waiting",
+                "requested",
+                "pending"
+              ]
+            },
+            "conclusion": {
+              "enum": [
+                "success",
+                "failure",
+                "neutral",
+                "cancelled",
+                "skipped",
+                "timed_out",
+                "action_required",
+                "stale",
+                "startup_failure"
+              ]
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,64}$"
+            },
+            "branch": {
+              "$ref": "#/$defs/label"
+            },
+            "startedAt": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "updatedAt": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "url": {
+              "$ref": "#/$defs/httpsUrl"
+            }
+          },
+          "required": [
+            "runId",
+            "status",
+            "commit",
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "repository",
+        "workflowId",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "id-release": {
+      "type": "string",
+      "pattern": "^release:github\\.com/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}@[^\\s\\u0000-\\u001f\\u007f]{1,128}$"
+    },
+    "id-workflow": {
+      "type": "string",
+      "pattern": "^workflow:github\\.com/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}#[1-9][0-9]*$"
     }
   }
 }

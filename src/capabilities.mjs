@@ -25,6 +25,7 @@ import { AppPortError } from '@appport/protocol';
 import { fromJSONSchema } from '@appport/schema';
 
 import { InspectionInputError, LIMITS } from './inspection.mjs';
+import { KINDS } from './contract.mjs';
 
 export const APPLICATION_ID = 'com.boundry.intel';
 export const READ_PERMISSION = 'intel.read';
@@ -144,9 +145,9 @@ export function intelCapabilities(inspector, { onRead = () => {}, knowledge = nu
     ),
     read(
       'intel.registry.list',
-      'Current registry records (products, versions, repositories, capabilities, integrations, relationships), newest first, with provenance. Paged like intel.events.list.',
+      'Current registry records (products, versions, repositories, releases, CI workflows, capabilities, integrations, relationships), newest first, with provenance. Paged like intel.events.list.',
       obj({
-        kind: { type: 'string', enum: ['product', 'product-version', 'repository', 'capability', 'integration', 'relationship'], description: 'Only records of this kind.' },
+        kind: { type: 'string', enum: [...KINDS], description: 'Only records of this kind.' },
         productId: id('Only records about this product.'),
         limit,
         cursor,

@@ -21,7 +21,13 @@ export const REGISTRY_SCHEMA = 'boundry.registry/1';
 export const SUPPORTED_REGISTRY_SCHEMAS = Object.freeze([REGISTRY_SCHEMA]);
 
 /** Entity kinds, then the one relationship kind. Closed in `/1`. */
-export const ENTITY_KINDS = Object.freeze(['product', 'product-version', 'repository', 'capability', 'integration']);
+/** The kinds an ecosystem event may evidence. */
+const EVENT_EVIDENCED_KINDS = Object.freeze(['product', 'product-version', 'repository', 'capability', 'integration']);
+/**
+ * `release` and `workflow` are what a source authority says *about a repository*: they name it in `repository`, so they
+ * share its subject (`subjectOf`) and its publisher, and may be submitted before or after the repository's own record.
+ */
+export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow']);
 export const RELATIONSHIP_KIND = 'relationship';
 export const KINDS = Object.freeze([...ENTITY_KINDS, RELATIONSHIP_KIND]);
 
@@ -39,7 +45,7 @@ export const RELATIONSHIP_TYPES = Object.freeze({
   'released-from': { from: ['product-version'], to: ['repository'], attributes: ['tag', 'commit', 'url'], required: ['tag'] },
   provides: { from: ['product', 'product-version'], to: ['capability'], attributes: ['mechanism'] },
   'authorized-for': { from: ['integration'], to: ['product', 'capability', 'repository'], attributes: ['mode'] },
-  'evidenced-by': { from: ENTITY_KINDS, to: ['event'], attributes: ['eventType', 'occurredAt'] },
+  'evidenced-by': { from: EVENT_EVIDENCED_KINDS, to: ['event'], attributes: ['eventType', 'occurredAt'] },
   /** What a product needs from another product, at the granularity the asserter knows (product or a single version). */
   'depends-on': { from: ['product', 'product-version'], to: ['product', 'product-version'], attributes: ['scope'] },
   /** A product that is part of another product rather than a separate thing people adopt. */
@@ -67,6 +73,12 @@ export const PRODUCT_STATUSES = Object.freeze(['planned', 'in-development', 'pre
 export const RELEASE_CHANNELS = Object.freeze(['release', 'prerelease']);
 export const REPOSITORY_HOSTS = Object.freeze(['github.com']);
 export const REPOSITORY_VISIBILITIES = Object.freeze(['public', 'private']);
+export const OWNER_TYPES = Object.freeze(['user', 'organization']);
+/** `release`: a published GitHub release, or a tag nobody published a release for. */
+export const RELEASE_SOURCES = Object.freeze(['release', 'tag']);
+/** As GitHub's workflow runs API states them. */
+export const RUN_STATUSES = Object.freeze(['queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']);
+export const RUN_CONCLUSIONS = Object.freeze(['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure']);
 export const PACKAGE_REGISTRIES = Object.freeze(['npm']);
 export const INTEGRATION_KINDS = Object.freeze(['github-app', 'webhook', 'service', 'agent', 'dashboard', 'operator', 'other']);
 /** As in `boundry.event/1` `actor.principal.type`. */
@@ -86,6 +98,7 @@ export const LIMITS = Object.freeze({
   label: 200,
   summary: 500,
   version: 64,
+  tag: 128,
   locator: 512,
   scopes: 32,
   packages: 20,
@@ -110,6 +123,7 @@ const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const SLUG = /^[a-z][a-z0-9-]{1,63}$/;
 const REPOSITORY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const REPOSITORY_FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const CAPABILITY_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const SCOPE = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const COMMIT = /^[0-9a-f]{7,64}$/;
@@ -132,11 +146,15 @@ const utf8 = (s) => new TextEncoder().encode(s).length;
  * | repository        | `repository:<host>/<owner>/<name>`                  |
  * | capability        | `capability:<name>` or `capability:<name>@<version>`|
  * | integration       | `integration:<integrationId>`                       |
+ * | release           | `release:<host>/<owner>/<name>@<tag>`               |
+ * | workflow          | `workflow:<host>/<owner>/<name>#<workflowId>`       |
  * | relationship      | `relationship:<type>:<digest16 of [from, to]>`      |
  *
  * An ecosystem event is referenced, never stored, as `event:<productId>:<eventId>` (the `boundry.event/1` identity
  * `(product.id, id)`).
  */
+const repositoryPath = (id) => String(id).slice('repository:'.length);
+
 export function registryIdOf(document) {
   switch (document?.kind) {
     case 'product': return `product:${document.productId}`;
@@ -144,6 +162,8 @@ export function registryIdOf(document) {
     case 'repository': return `repository:${document.host}/${document.owner}/${document.name}`;
     case 'capability': return `capability:${document.name}${document.version !== undefined ? `@${document.version}` : ''}`;
     case 'integration': return `integration:${document.integrationId}`;
+    case 'release': return `release:${repositoryPath(document.repository)}@${document.tag}`;
+    case 'workflow': return `workflow:${repositoryPath(document.repository)}#${document.workflowId}`;
     case 'relationship': return `relationship:${document.type}:${digestOf([document.from, document.to]).slice('sha256:'.length, 'sha256:'.length + 16)}`;
     default: return null;
   }
@@ -180,6 +200,14 @@ export function isRegistryId(id, kinds = [...KINDS, 'event']) {
       return CAPABILITY_NAME.test(name) && name.length <= LIMITS.identifier && (at === -1 || /^[1-9][0-9]*$/.test(rest.slice(at + 1)));
     }
     case 'integration': return SLUG.test(rest);
+    case 'release': {
+      const at = rest.indexOf('@');
+      return at > 0 && isRegistryId(`repository:${rest.slice(0, at)}`, ['repository']) && VERSION.test(rest.slice(at + 1)) && rest.length - at - 1 <= LIMITS.tag;
+    }
+    case 'workflow': {
+      const at = rest.lastIndexOf('#');
+      return at > 0 && isRegistryId(`repository:${rest.slice(0, at)}`, ['repository']) && /^[1-9][0-9]*$/.test(rest.slice(at + 1));
+    }
     case 'relationship': {
       const sep = rest.indexOf(':');
       return sep > 0 && Object.hasOwn(RELATIONSHIP_TYPES, rest.slice(0, sep)) && /^[0-9a-f]{16}$/.test(rest.slice(sep + 1));
@@ -315,7 +343,8 @@ const ENTITIES = {
     },
   },
   repository: {
-    members: ['host', 'owner', 'name', 'defaultBranch', 'visibility', 'archived'],
+    // `hostId` is the host's own stable id: what lets a rename be one repository (`currentName`), not two.
+    members: ['host', 'owner', 'name', 'defaultBranch', 'visibility', 'archived', 'hostId', 'currentName', 'ownerType'],
     required: ['host', 'owner', 'name'],
     check(c, d) {
       c.oneOf(d.host, '/host', REPOSITORY_HOSTS);
@@ -324,6 +353,43 @@ const ENTITIES = {
       c.label(d.defaultBranch, '/defaultBranch');
       c.oneOf(d.visibility, '/visibility', REPOSITORY_VISIBILITIES);
       c.boolean(d.archived, '/archived');
+      c.integer(d.hostId, '/hostId', 1);
+      c.oneOf(d.ownerType, '/ownerType', OWNER_TYPES);
+      c.pattern(d.currentName, '/currentName', REPOSITORY_FULL_NAME, 201, 'registry.repository.invalid', 'must be owner/name');
+    },
+  },
+  release: {
+    members: ['repository', 'tag', 'source', 'commit', 'publishedAt', 'prerelease'],
+    required: ['repository', 'tag', 'source'],
+    check(c, d) {
+      c.registryId(d.repository, '/repository', ['repository']);
+      c.pattern(d.tag, '/tag', VERSION, LIMITS.tag, 'registry.version.invalid', 'must be a tag name without whitespace');
+      c.oneOf(d.source, '/source', RELEASE_SOURCES);
+      c.pattern(d.commit, '/commit', COMMIT, 64, 'registry.commit.invalid', 'must be a hexadecimal commit id');
+      c.timestamp(d.publishedAt, '/publishedAt');
+      c.boolean(d.prerelease, '/prerelease');
+    },
+  },
+  workflow: {
+    members: ['repository', 'workflowId', 'name', 'path', 'run'],
+    required: ['repository', 'workflowId', 'name'],
+    check(c, d) {
+      c.registryId(d.repository, '/repository', ['repository']);
+      c.integer(d.workflowId, '/workflowId', 1);
+      c.label(d.name, '/name');
+      c.label(d.path, '/path');
+      // The latest run on the default branch when the source was read. Absent: none was found, which is not a failure.
+      const run = d.run;
+      if (run !== undefined && c.object(run, '/run', ['runId', 'status', 'conclusion', 'commit', 'branch', 'startedAt', 'updatedAt', 'url'], ['runId', 'status', 'commit', 'url'])) {
+        c.integer(run.runId, '/run/runId', 1);
+        c.oneOf(run.status, '/run/status', RUN_STATUSES);
+        c.oneOf(run.conclusion, '/run/conclusion', RUN_CONCLUSIONS);
+        c.pattern(run.commit, '/run/commit', COMMIT, 64, 'registry.commit.invalid', 'must be a hexadecimal commit id');
+        c.label(run.branch, '/run/branch');
+        c.timestamp(run.startedAt, '/run/startedAt');
+        c.timestamp(run.updatedAt, '/run/updatedAt');
+        c.url(run.url, '/run/url');
+      }
     },
   },
   capability: {
@@ -491,5 +557,12 @@ export function assertionDigest(document) {
   return digestOf({ ...rest, id: registryIdOf(document), provenance: assertion });
 }
 
-/** The registry id a document speaks about: itself for an entity, its `from` for a relationship. */
-export const subjectOf = (document) => (document?.kind === RELATIONSHIP_KIND ? document.from : registryIdOf(document));
+/**
+ * The registry id a document speaks about, and therefore who may submit and read it: its `from` for a relationship, its
+ * repository for a release or workflow, and otherwise itself.
+ */
+export function subjectOf(document) {
+  if (document?.kind === RELATIONSHIP_KIND) return document.from;
+  if (document?.kind === 'release' || document?.kind === 'workflow') return document.repository;
+  return registryIdOf(document);
+}

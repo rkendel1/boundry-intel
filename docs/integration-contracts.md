@@ -221,6 +221,14 @@ Content-Type: application/json
 **Retries.** A resend of an accepted submission gets its original answer with `duplicate: true`, and nothing new is
 written. The observation's id is derived from (registry id, publisher, `observedAt`, assertion).
 
+**Releases and CI workflows** are records about a repository (`kind: "release" | "workflow"`, naming it in
+`repository`), so the repository's publisher submits and reads them. A `release` is a published GitHub release or a tag
+(`source`); a `workflow` carries its latest run on the default branch, and a newer run is a revision, so earlier results
+stay in `history`. Nothing here says a build was deployed. `repository` documents may carry `hostId` (GitHub's id),
+`ownerType` and `currentName`: a renamed repository keeps its registry id and states its new name, and a different
+repository reusing the name is refused (`registry.identity.changed`). `GET /v1/registry` lists every current record about
+the publisher's subject, with `truncated` when the listing is not complete.
+
 `GET /v1/registry/<url-encoded id>` reads back the record, its history and its observations, for the publisher of that
 subject. Readers get the same through `intel.registry.get`, which now also returns `observations`.
 

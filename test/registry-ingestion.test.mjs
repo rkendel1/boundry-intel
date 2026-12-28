@@ -316,3 +316,47 @@ test('a version 4 store evolves to version 5 with its records untouched', async 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const about = (document, observedAt) => ({ document: { ...document, provenance: { kind: 'reference', source: { system: 'github', locator: 'https://github.com/rkendel1/boundry-intel' }, assertedBy: { type: 'job', id: 'stack-intel' }, observedAt } }, evidence: { collectedAt: observedAt } });
+const workflow = (conclusion, runId) => ({ schema: 'boundry.registry/1', kind: 'workflow', repository: SUBJECT, workflowId: 42, name: 'ci', run: { runId, status: 'completed', conclusion, commit: COMMIT_A, url: `https://github.com/rkendel1/boundry-intel/actions/runs/${runId}` } });
+const WORKFLOW = 'workflow:github.com/rkendel1/boundry-intel#42';
+
+test('a repository publisher records and reads its releases and CI results; a new run is a revision', async () => {
+  const s = await serve();
+  try {
+    const key = await s.issue();
+    const release = { schema: 'boundry.registry/1', kind: 'release', repository: SUBJECT, tag: 'v1.0.0', source: 'release', commit: COMMIT_A };
+    assert.equal((await s.submit(about(release, '2026-12-28T08:00:00Z'), key)).body.status, 'recorded');
+    assert.equal((await s.submit(about(workflow('success', 1), '2026-12-28T08:00:00Z'), key)).body.status, 'recorded');
+    assert.equal((await s.submit(about(workflow('failure', 2), '2026-12-29T08:00:00Z'), key)).body.status, 'revised');
+
+    const got = await s.read(key, WORKFLOW);
+    assert.equal(got.status, 200);
+    assert.deepEqual(got.body.history.map((h) => h.document.run.conclusion), ['success', 'failure']);
+    const all = await s.call('GET', '/v1/registry', { token: key });
+    assert.deepEqual(all.body.records.map((r) => r.id), ['release:github.com/rkendel1/boundry-intel@v1.0.0', WORKFLOW]);
+
+    const other = await s.issue(['registry:assert'], 'repository:github.com/rkendel1/stack-intel');
+    assert.equal((await s.submit(about(workflow('success', 3), '2026-12-30T08:00:00Z'), other)).status, 403);
+    assert.equal((await s.read(other, WORKFLOW)).status, 403);
+    assert.deepEqual((await s.call('GET', '/v1/registry', { token: other })).body.records, []);
+    assert.equal((await s.call('GET', '/v1/registry')).status, 401);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a rename keeps one identity; a reused name cannot take over the history', async () => {
+  const s = await serve();
+  try {
+    const key = await s.issue();
+    assert.equal((await s.submit(submission({ hostId: 100 }), key)).body.status, 'recorded');
+    assert.equal((await s.submit(submission({ hostId: 100, currentName: 'rkendel1/intel', observedAt: '2026-12-29T08:00:00Z' }), key)).body.status, 'revised');
+    const reused = await s.submit(submission({ hostId: 200, observedAt: '2026-12-30T08:00:00Z' }), key);
+    assert.equal(reused.status, 422);
+    assert.deepEqual(reused.body.issues.map((i) => i.code), ['registry.identity.changed']);
+    assert.equal((await s.read(key)).body.record.document.currentName, 'rkendel1/intel');
+  } finally {
+    await s.close();
+  }
+});
