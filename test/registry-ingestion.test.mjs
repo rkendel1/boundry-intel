@@ -385,3 +385,21 @@ test('a deployment is revised as its ledger grows, and no other subject can take
     await s.close();
   }
 });
+
+const seen = (document, observedAt) => ({ document: { ...document, provenance: { kind: 'observation', source: { system: 'host' }, assertedBy: { type: 'job', id: 'stack-intel' }, observedAt } }, evidence: { collectedAt: observedAt } });
+const runtime = (name, o = {}) => ({ schema: 'boundry.registry/1', kind: 'runtime', host: 'host:host-1', type: 'container', name, state: 'running', ...o });
+
+test('a host publisher speaks only for its host; something no longer seen is kept and dated, not deleted', async () => {
+  const s = await serve();
+  try {
+    const key = await s.issue(['registry:assert'], 'host:host-1');
+    assert.equal((await s.submit(seen(runtime('web'), '2026-12-28T08:00:00Z'), key)).body.status, 'recorded');
+    assert.equal((await s.submit(seen(runtime('old'), '2026-12-28T08:00:00Z'), key)).body.status, 'recorded');
+    assert.equal((await s.submit(seen(runtime('web'), '2026-12-29T08:00:00Z'), key)).body.status, 'unchanged');
+    assert.equal((await s.submit(seen(runtime('web', { host: 'host:host-2' }), '2026-12-29T08:00:00Z'), key)).status, 403);
+    const { records } = (await s.call('GET', '/v1/registry', { token: key })).body;
+    assert.deepEqual(records.map((r) => [r.id, r.lastObservedAt]), [['runtime:host-1/container/old', '2026-12-28T08:00:00Z'], ['runtime:host-1/container/web', '2026-12-29T08:00:00Z']]);
+  } finally {
+    await s.close();
+  }
+});

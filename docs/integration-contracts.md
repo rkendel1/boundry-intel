@@ -234,6 +234,11 @@ is what a release was made of (commit, image digests); a `deployment` is one att
 ledger positions and last entry hash it was read from. The ledger stays the authority. No `outcome` states that the
 software is healthy now. A publisher cannot write a record whose current subject is not its own.
 
+**Hosts, runtimes and routes** are observations of one machine, submitted by a publisher bound to `host:<name>`. A
+`runtime` is a container or systemd unit; its `commit` is only what the image itself states. A `route` is a router's own
+view, with the exact check behind each upstream's health (`tcp` is an open port, not application health). Nothing is
+deleted when it stops being seen: `GET /v1/registry` gives each record's `lastObservedAt`.
+
 `GET /v1/registry/<url-encoded id>` reads back the record, its history and its observations, for the publisher of that
 subject. Readers get the same through `intel.registry.get`, which now also returns `observations`.
 

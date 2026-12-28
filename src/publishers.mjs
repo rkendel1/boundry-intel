@@ -2,7 +2,7 @@
  * Publisher identities: who may tell this registry something, and about what.
  *
  * A **publisher** is an authenticated identity bound to exactly one subject — one product (`product:<id>`) or one
- * repository (`repository:<host>/<owner>/<name>`) — with a closed set of scopes. It is how a Boundry product or the
+ * repository (`repository:<host>/<owner>/<name>`) or one machine (`host:<name>`) — with a closed set of scopes. It is how a Boundry product or the
  * GitHub App registers itself and then speaks: the subject binding is the isolation boundary, checked on every call,
  * so a key issued for one product can never report another's events or assert another's facts.
  *
@@ -43,7 +43,7 @@ export const PUBLISHER_SCOPES = Object.freeze([
 ]);
 
 /** Subjects a publisher may be bound to. A capability or an integration cannot hold a key: it is not a speaker. */
-export const PUBLISHER_SUBJECT_KINDS = Object.freeze(['product', 'repository']);
+export const PUBLISHER_SUBJECT_KINDS = Object.freeze(['product', 'repository', 'host']);
 
 const KEY = /^bik_([0-9a-f]{12})_([A-Za-z0-9_-]{43})$/;
 const LABEL = /^[^\u0000-\u001f\u007f]{1,200}$/;

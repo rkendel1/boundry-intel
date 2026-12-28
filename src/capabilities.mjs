@@ -145,7 +145,7 @@ export function intelCapabilities(inspector, { onRead = () => {}, knowledge = nu
     ),
     read(
       'intel.registry.list',
-      'Current registry records (products, versions, repositories, releases, CI workflows, builds, deployments, capabilities, integrations, relationships), newest first, with provenance. Paged like intel.events.list.',
+      'Current registry records (products, versions, repositories, releases, CI workflows, builds, deployments, hosts, runtimes, routes, capabilities, integrations, relationships), newest first, with provenance. Paged like intel.events.list.',
       obj({
         kind: { type: 'string', enum: [...KINDS], description: 'Only records of this kind.' },
         productId: id('Only records about this product.'),

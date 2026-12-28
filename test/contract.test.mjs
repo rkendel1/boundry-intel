@@ -18,6 +18,9 @@ test('every kind has a valid form and a derived, stable id', () => {
     workflow: docs.workflow(),
     build: docs.build(),
     deployment: docs.deployment(),
+    host: docs.host(),
+    runtime: docs.runtime(),
+    route: docs.route(),
     relationship: docs.relationship('repository-of', 'repository:github.com/rkendel1/flow_db', 'product:feltdb', { role: 'primary' }),
   };
   assert.deepEqual(Object.keys(valid).sort(), [...KINDS].sort());
@@ -41,6 +44,9 @@ test('every kind has a valid form and a derived, stable id', () => {
     workflow: 'workflow:github.com/rkendel1/flow_db#42',
     build: 'build:boundry-ci/20261222T204110Z-017807aa0a63',
     deployment: 'deployment:boundry-ci/dep_1',
+    host: 'host:host-1',
+    runtime: 'runtime:host-1/container/web',
+    route: 'route:host-1/edge/web',
     relationship: ids.relationship,
   });
   assert.match(ids.relationship, /^relationship:repository-of:[0-9a-f]{16}$/);
