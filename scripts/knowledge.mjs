@@ -10,8 +10,13 @@
  *   node scripts/knowledge.mjs snapshots [--repository <owner>/<name>]
  *   node scripts/knowledge.mjs context "<question>" [--repository r] [--commit c] [--limit 8] [--json]
  *
- * `--data <dir>` (default `.knowledge/`, or BOUNDRY_KNOWLEDGE_DATA) is the FeltDB directory. Source checkouts for
- * excerpts come from `--config` (see config/knowledge-sources.example.json) or, for `ingest`, from `--dir`.
+ * Which store: `--data <dir>` (default `.knowledge/`, or BOUNDRY_KNOWLEDGE_DATA) with `--namespace` (default
+ * `boundry-intel`) for a store of your own; or `--service-store` for **the running service's store**, resolved by the
+ * service's own configuration (`resolveRuntimeConfig`, from the same environment): inside the service's container,
+ * `docker exec boundry-intel node scripts/knowledge.mjs --service-store …` writes exactly where the service reads.
+ * Only a local (embedded) store can be written this way; a managed authority is refused. Source checkouts for excerpts
+ * come from `--config` (see config/knowledge-sources.example.json), BOUNDRY_INTEL_KNOWLEDGE_SOURCES, or, for `ingest`,
+ * `--dir`.
  *
  * Deterministic: it reads git and the local store, and calls no model. Only `artifact` uses the network (the npm
  * registry), and it verifies every tarball against the registry's integrity before reading it.
@@ -23,18 +28,21 @@ import { parseArgs } from 'node:util';
 import { createFeltDB } from '@feltdb/core';
 
 import { prepare } from '../src/application.mjs';
+import { resolveRuntimeConfig } from '../src/config.mjs';
 import { KnowledgeReader, KnowledgeStore, ingestArtifact, ingestRepository, renderContext, repositoryIdOf, runAndRecordTests } from '../src/knowledge/index.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     data: { type: 'string', default: process.env.BOUNDRY_KNOWLEDGE_DATA ?? '.knowledge' },
+    namespace: { type: 'string', default: 'boundry-intel' },
+    'service-store': { type: 'boolean', default: false },
     dir: { type: 'string' },
     repository: { type: 'string' },
     rev: { type: 'string', default: 'HEAD' },
     ref: { type: 'string' },
     commit: { type: 'string' },
-    config: { type: 'string' },
+    config: { type: 'string', default: process.env.BOUNDRY_INTEL_KNOWLEDGE_SOURCES },
     package: { type: 'string' },
     'package-dir': { type: 'string', default: '' },
     limit: { type: 'string', default: '8' },
@@ -51,7 +59,15 @@ if (values.dir && values.repository) {
   dirs.set(repositoryIdOf({ owner, name }), resolve(values.dir));
 }
 
-const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel', path: resolve(values.data), access: 'shared' });
+/** The store to open: the service's own (resolved as the service resolves it), or an explicit local one. */
+function storeLocation() {
+  if (!values['service-store']) return { path: resolve(values.data), namespace: values.namespace };
+  const { storage } = resolveRuntimeConfig(process.env);
+  if (storage.mode !== 'local' || !storage.path) throw new Error(`--service-store writes only to a local (embedded) store; the service is configured for "${storage.mode}"`);
+  return { path: storage.path, namespace: storage.namespace };
+}
+const location = storeLocation();
+const db = createFeltDB({ mode: 'local', namespace: location.namespace, path: location.path, access: 'shared' });
 try {
   await prepare(db);
   const store = new KnowledgeStore(db);
@@ -64,9 +80,16 @@ try {
     const r = await ingestRepository(store, { dir: resolve(values.dir), repository: { owner, name }, rev: values.rev, ref: values.ref ?? null });
     print({ status: r.status, snapshotId: r.snapshot.snapshotId, ...r.stats });
   } else if (command === 'sync') {
+    // One repository failing does not stop the others. Each attempt is recorded (coverage shows it); any failure makes
+    // the exit code non-zero, so a scheduler sees it.
     for (const r of sources.repositories) {
-      const out = await ingestRepository(store, { dir: resolve(configDir, r.dir), repository: r, rev: r.rev ?? 'HEAD', ref: r.ref ?? null });
-      print({ repository: `${r.owner}/${r.name}`, status: out.status, snapshotId: out.snapshot.snapshotId, ...out.stats });
+      try {
+        const out = await ingestRepository(store, { dir: resolve(configDir, r.dir), repository: r, rev: r.rev ?? 'HEAD', ref: r.ref ?? null });
+        print({ repository: `${r.owner}/${r.name}`, status: out.status, snapshotId: out.snapshot.snapshotId, ...out.stats });
+      } catch (error) {
+        print({ repository: `${r.owner}/${r.name}`, status: 'failed', error: String(error?.message ?? error).slice(0, 300) });
+        process.exitCode = 1;
+      }
     }
   } else if (command === 'artifact') {
     const at = values.package?.lastIndexOf('@') ?? -1;

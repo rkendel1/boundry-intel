@@ -1,0 +1,7 @@
+{
+  "schema": "boundry.knowledge-sources/1",
+  "description": "Example for the host: copy to /opt/boundry-intel/knowledge-sources.json and list every repository Boundry knowledge should hold. dir is the path inside the container (/mirrors is /opt/boundry-intel/mirrors on the host, mounted read-only). url is read only by deploy/hetzner/sync-knowledge.sh, to create a missing mirror; for a private repository use an SSH URL whose host alias selects a read-only deploy key (see the runbook). Keep the real file on the host and in the private knowledge repository, not here.",
+  "repositories": [
+    { "host": "github.com", "owner": "rkendel1", "name": "boundry-intel", "dir": "/mirrors/boundry-intel.git", "ref": "main", "url": "https://github.com/rkendel1/boundry-intel.git" }
+  ]
+}
