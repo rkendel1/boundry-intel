@@ -27,7 +27,9 @@ const EVENT_EVIDENCED_KINDS = Object.freeze(['product', 'product-version', 'repo
  * `release` and `workflow` are what a source authority says *about a repository*: they name it in `repository`, so they
  * share its subject (`subjectOf`) and its publisher, and may be submitted before or after the repository's own record.
  */
-export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow']);
+export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment']);
+/** The kinds that name their repository, which is therefore their subject. */
+export const REPOSITORY_SCOPED_KINDS = Object.freeze(['release', 'workflow', 'build', 'deployment']);
 export const RELATIONSHIP_KIND = 'relationship';
 export const KINDS = Object.freeze([...ENTITY_KINDS, RELATIONSHIP_KIND]);
 
@@ -79,6 +81,11 @@ export const RELEASE_SOURCES = Object.freeze(['release', 'tag']);
 /** As GitHub's workflow runs API states them. */
 export const RUN_STATUSES = Object.freeze(['queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']);
 export const RUN_CONCLUSIONS = Object.freeze(['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure']);
+/**
+ * What a deployment ledger says became of one attempt. `incomplete`: it has no terminal entry. None of these states that
+ * the deployed software is healthy now.
+ */
+export const DEPLOYMENT_OUTCOMES = Object.freeze(['committed', 'noop_verified', 'refused', 'failed', 'rolled_back', 'rollback_failed', 'aborted_first_install', 'restored', 'restore_failed', 'incomplete']);
 export const PACKAGE_REGISTRIES = Object.freeze(['npm']);
 export const INTEGRATION_KINDS = Object.freeze(['github-app', 'webhook', 'service', 'agent', 'dashboard', 'operator', 'other']);
 /** As in `boundry.event/1` `actor.principal.type`. */
@@ -86,7 +93,7 @@ export const PRINCIPAL_TYPES = Object.freeze(['user', 'service', 'device', 'appl
 
 /** Provenance. `reference` points at an authority and must say where; `observation` is Boundry's own record. */
 export const PROVENANCE_KINDS = Object.freeze(['reference', 'observation']);
-export const AUTHORITY_SYSTEMS = Object.freeze(['github', 'npm', 'product-repository', 'product-manifest']);
+export const AUTHORITY_SYSTEMS = Object.freeze(['github', 'npm', 'product-repository', 'product-manifest', 'boundry-ci']);
 export const OBSERVER_SYSTEMS = Object.freeze(['boundry.event', 'operator', 'integration']);
 export const SOURCE_SYSTEMS = Object.freeze([...AUTHORITY_SYSTEMS, ...OBSERVER_SYSTEMS]);
 export const ASSERTER_TYPES = Object.freeze(['operator', 'integration', 'product', 'job']);
@@ -123,6 +130,7 @@ const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const SLUG = /^[a-z][a-z0-9-]{1,63}$/;
 const REPOSITORY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const REPOSITORY_FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const CAPABILITY_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const SCOPE = /^[a-z][a-z0-9_.:-]{0,63}$/;
@@ -148,6 +156,8 @@ const utf8 = (s) => new TextEncoder().encode(s).length;
  * | integration       | `integration:<integrationId>`                       |
  * | release           | `release:<host>/<owner>/<name>@<tag>`               |
  * | workflow          | `workflow:<host>/<owner>/<name>#<workflowId>`       |
+ * | build             | `build:<ledger>/<releaseId>`                        |
+ * | deployment        | `deployment:<ledger>/<deploymentId>`                |
  * | relationship      | `relationship:<type>:<digest16 of [from, to]>`      |
  *
  * An ecosystem event is referenced, never stored, as `event:<productId>:<eventId>` (the `boundry.event/1` identity
@@ -164,6 +174,8 @@ export function registryIdOf(document) {
     case 'integration': return `integration:${document.integrationId}`;
     case 'release': return `release:${repositoryPath(document.repository)}@${document.tag}`;
     case 'workflow': return `workflow:${repositoryPath(document.repository)}#${document.workflowId}`;
+    case 'build': return `build:${document.ledger}/${document.releaseId}`;
+    case 'deployment': return `deployment:${document.ledger}/${document.deploymentId}`;
     case 'relationship': return `relationship:${document.type}:${digestOf([document.from, document.to]).slice('sha256:'.length, 'sha256:'.length + 16)}`;
     default: return null;
   }
@@ -207,6 +219,11 @@ export function isRegistryId(id, kinds = [...KINDS, 'event']) {
     case 'workflow': {
       const at = rest.lastIndexOf('#');
       return at > 0 && isRegistryId(`repository:${rest.slice(0, at)}`, ['repository']) && /^[1-9][0-9]*$/.test(rest.slice(at + 1));
+    }
+    case 'build':
+    case 'deployment': {
+      const slash = rest.indexOf('/');
+      return slash > 0 && SLUG.test(rest.slice(0, slash)) && IDENTIFIER.test(rest.slice(slash + 1)) && rest.length - slash - 1 <= LIMITS.identifier;
     }
     case 'relationship': {
       const sep = rest.indexOf(':');
@@ -425,6 +442,58 @@ const ENTITIES = {
   },
 };
 
+const ledgerCommon = (c, d) => {
+  c.registryId(d.repository, '/repository', ['repository']);
+  c.pattern(d.ledger, '/ledger', SLUG, 64, 'registry.ledger.invalid', 'must name the ledger, such as boundry-ci');
+  c.identifier(d.releaseId, '/releaseId');
+};
+
+ENTITIES.build = {
+  members: ['repository', 'ledger', 'releaseId', 'commit', 'artifacts'],
+  required: ['repository', 'ledger', 'releaseId', 'commit', 'artifacts'],
+  check(c, d) {
+    ledgerCommon(c, d);
+    c.pattern(d.commit, '/commit', COMMIT, 64, 'registry.commit.invalid', 'must be a hexadecimal commit id');
+    if (d.artifacts === undefined) return;
+    if (!Array.isArray(d.artifacts) || d.artifacts.length === 0 || d.artifacts.length > LIMITS.packages) c.add('registry.array.invalid', '/artifacts', `must be an array of 1-${LIMITS.packages} artifacts`);
+    else d.artifacts.forEach((a, i) => {
+      if (!c.object(a, `/artifacts/${i}`, ['name', 'image', 'digest'], ['name', 'image', 'digest'])) return;
+      c.identifier(a.name, `/artifacts/${i}/name`);
+      c.label(a.image, `/artifacts/${i}/image`, LIMITS.locator);
+      c.pattern(a.digest, `/artifacts/${i}/digest`, DIGEST, 71, 'registry.digest.invalid', 'must be a sha256 digest');
+    });
+  },
+};
+
+ENTITIES.deployment = {
+  members: ['repository', 'ledger', 'deploymentId', 'releaseId', 'target', 'outcome', 'startedAt', 'finishedAt', 'previousReleaseId', 'restoredReleaseId', 'manualRollback', 'failedChecks', 'entries'],
+  required: ['repository', 'ledger', 'deploymentId', 'releaseId', 'target', 'outcome', 'startedAt', 'entries'],
+  check(c, d) {
+    ledgerCommon(c, d);
+    c.identifier(d.deploymentId, '/deploymentId');
+    c.oneOf(d.outcome, '/outcome', DEPLOYMENT_OUTCOMES);
+    c.timestamp(d.startedAt, '/startedAt');
+    c.timestamp(d.finishedAt, '/finishedAt');
+    if (d.previousReleaseId !== undefined) c.identifier(d.previousReleaseId, '/previousReleaseId');
+    if (d.restoredReleaseId !== undefined) c.identifier(d.restoredReleaseId, '/restoredReleaseId');
+    c.boolean(d.manualRollback, '/manualRollback');
+    if (d.failedChecks !== undefined) {
+      if (!Array.isArray(d.failedChecks) || d.failedChecks.length > 32) c.add('registry.array.invalid', '/failedChecks', 'must be an array of at most 32 check names');
+      else d.failedChecks.forEach((n, i) => c.label(n, `/failedChecks/${i}`));
+    }
+    if (d.target !== undefined && c.object(d.target, '/target', ['host', 'service'], ['host', 'service'])) {
+      c.identifier(d.target.host, '/target/host');
+      c.identifier(d.target.service, '/target/service');
+    }
+    // Where in the ledger this came from, so the statement can be checked against it.
+    if (d.entries !== undefined && c.object(d.entries, '/entries', ['firstSeq', 'lastSeq', 'lastHash'], ['firstSeq', 'lastSeq', 'lastHash'])) {
+      c.integer(d.entries.firstSeq, '/entries/firstSeq', 1);
+      c.integer(d.entries.lastSeq, '/entries/lastSeq', 1);
+      c.pattern(d.entries.lastHash, '/entries/lastHash', /^[0-9a-f]{64}$/, 64, 'registry.digest.invalid', 'must be a sha256 hex digest');
+    }
+  },
+};
+
 /**
  * Attribute checks, by attribute name. The name is global across relationship types, so a name means one thing
  * everywhere: `status` is a registration status (an entity's own `/status` is checked by its kind, not here).
@@ -559,10 +628,10 @@ export function assertionDigest(document) {
 
 /**
  * The registry id a document speaks about, and therefore who may submit and read it: its `from` for a relationship, its
- * repository for a release or workflow, and otherwise itself.
+ * repository for a release, workflow, build or deployment, and otherwise itself.
  */
 export function subjectOf(document) {
   if (document?.kind === RELATIONSHIP_KIND) return document.from;
-  if (document?.kind === 'release' || document?.kind === 'workflow') return document.repository;
+  if (REPOSITORY_SCOPED_KINDS.includes(document?.kind)) return document.repository;
   return registryIdOf(document);
 }

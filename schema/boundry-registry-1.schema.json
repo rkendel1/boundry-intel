@@ -93,7 +93,8 @@
                     "github",
                     "npm",
                     "product-repository",
-                    "product-manifest"
+                    "product-manifest",
+                    "boundry-ci"
                   ]
                 },
                 "locator": {
@@ -139,6 +140,7 @@
                     "npm",
                     "product-repository",
                     "product-manifest",
+                    "boundry-ci",
                     "boundry.event",
                     "operator",
                     "integration"
@@ -982,6 +984,12 @@
           "$ref": "#/$defs/workflow"
         },
         {
+          "$ref": "#/$defs/build"
+        },
+        {
+          "$ref": "#/$defs/deployment"
+        },
+        {
           "$ref": "#/$defs/relationship"
         }
       ]
@@ -1166,6 +1174,201 @@
     "id-workflow": {
       "type": "string",
       "pattern": "^workflow:github\\.com/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}#[1-9][0-9]*$"
+    },
+    "build": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "build"
+        },
+        "id": {
+          "$ref": "#/$defs/id-build"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "repository": {
+          "$ref": "#/$defs/id-repository"
+        },
+        "ledger": {
+          "$ref": "#/$defs/slug"
+        },
+        "releaseId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,64}$"
+        },
+        "artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/identifier"
+              },
+              "image": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "name",
+              "image",
+              "digest"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "repository",
+        "ledger",
+        "releaseId",
+        "commit",
+        "artifacts"
+      ],
+      "additionalProperties": false
+    },
+    "deployment": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "deployment"
+        },
+        "id": {
+          "$ref": "#/$defs/id-deployment"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "repository": {
+          "$ref": "#/$defs/id-repository"
+        },
+        "ledger": {
+          "$ref": "#/$defs/slug"
+        },
+        "releaseId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "deploymentId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "$ref": "#/$defs/identifier"
+            },
+            "service": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "host",
+            "service"
+          ],
+          "additionalProperties": false
+        },
+        "outcome": {
+          "enum": [
+            "committed",
+            "noop_verified",
+            "refused",
+            "failed",
+            "rolled_back",
+            "rollback_failed",
+            "aborted_first_install",
+            "restored",
+            "restore_failed",
+            "incomplete"
+          ]
+        },
+        "startedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "finishedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "previousReleaseId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "restoredReleaseId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "manualRollback": {
+          "type": "boolean"
+        },
+        "failedChecks": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "entries": {
+          "type": "object",
+          "properties": {
+            "firstSeq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "lastSeq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "lastHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "firstSeq",
+            "lastSeq",
+            "lastHash"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "repository",
+        "ledger",
+        "releaseId",
+        "deploymentId",
+        "target",
+        "outcome",
+        "startedAt",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "id-build": {
+      "type": "string",
+      "pattern": "^build:[a-z][a-z0-9-]{1,63}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "id-deployment": {
+      "type": "string",
+      "pattern": "^deployment:[a-z][a-z0-9-]{1,63}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
     }
   }
 }

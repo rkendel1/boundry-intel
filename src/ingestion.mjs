@@ -141,6 +141,10 @@ export class RegistryIngestor {
     const assertion = assertionDigest(document);
     const current = await this.#store.get(document.id);
     let outcome;
+    // Not every id is derived from its subject (a ledger's are not), so the record's own subject is checked too.
+    if (current && subjectOf(current.document) !== subject) {
+      return { status: 'forbidden', id: document.id, issues: [issue('publisher.subject', '/document', 'this record belongs to another subject')] };
+    }
     if (!current) {
       outcome = await this.#store.assert(document);
     } else if (assertionDigest(current.document) === assertion) {

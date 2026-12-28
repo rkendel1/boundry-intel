@@ -360,3 +360,28 @@ test('a rename keeps one identity; a reused name cannot take over the history', 
     await s.close();
   }
 });
+
+const ledger = (document, observedAt) => ({ document: { ...document, provenance: { kind: 'reference', source: { system: 'boundry-ci', locator: 'boundry-ci:deployments.jsonl' }, assertedBy: { type: 'job', id: 'stack-intel' }, observedAt } }, evidence: { collectedAt: observedAt } });
+const DEPLOYMENT = 'deployment:boundry-ci/dep_1';
+const attempt = (o = {}) => ({ schema: 'boundry.registry/1', kind: 'deployment', repository: SUBJECT, ledger: 'boundry-ci', deploymentId: 'dep_1', releaseId: 'r1', target: { host: 'host-1', service: 'svc' }, outcome: 'incomplete', startedAt: '2026-12-22T20:41:00Z', entries: { firstSeq: 1, lastSeq: 1, lastHash: 'b'.repeat(64) }, ...o });
+
+test('a deployment is revised as its ledger grows, and no other subject can take its id', async () => {
+  const s = await serve();
+  try {
+    const key = await s.issue();
+    assert.equal((await s.submit(ledger(attempt(), '2026-12-28T08:00:00Z'), key)).body.status, 'recorded');
+    const done = attempt({ outcome: 'committed', finishedAt: '2026-12-22T20:42:00Z', entries: { firstSeq: 1, lastSeq: 4, lastHash: 'c'.repeat(64) } });
+    assert.equal((await s.submit(ledger(done, '2026-12-29T08:00:00Z'), key)).body.status, 'revised');
+
+    const OTHER = 'repository:github.com/rkendel1/stack-intel';
+    const other = await s.issue(['registry:assert'], OTHER);
+    const taken = await s.submit(ledger(attempt({ repository: OTHER, outcome: 'failed' }), '2026-12-30T08:00:00Z'), other);
+    assert.equal(taken.status, 403);
+    assert.deepEqual(taken.body.issues.map((i) => i.code), ['publisher.subject']);
+    assert.equal((await s.read(other, DEPLOYMENT)).status, 403);
+    const got = await s.read(key, DEPLOYMENT);
+    assert.deepEqual(got.body.history.map((h) => h.document.outcome), ['incomplete', 'committed']);
+  } finally {
+    await s.close();
+  }
+});
