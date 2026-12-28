@@ -6,7 +6,7 @@ serves both.
 
 Each command below says where it was verified. **Local** means against the real service process (`node src/main.mjs`)
 on a real FeltDB, including the production embedded configuration. **Live** means against
-`https://intel.boundry.company`. Nothing here was run on the Hetzner host itself: this guide was written without
+`https://registry.boundry.company`. Nothing here was run on the Hetzner host itself: this guide was written without
 SSH access to it.
 
 ## 0. What the system is, in one paragraph
@@ -33,11 +33,11 @@ volume `boundry_intel_data` (deployment §10). **No backups are configured.**
 No credential needed.
 
 ```bash
-curl -s https://intel.boundry.company/health
+curl -s https://registry.boundry.company/health
 ```
 
 ```bash
-curl -s https://intel.boundry.company/ready
+curl -s https://registry.boundry.company/ready
 ```
 
 `/health` 200 means the process answers. `/ready` 200 means it ran a real query against its storage just now; 503
@@ -89,7 +89,7 @@ limits and the same authorization:
 CLI setup:
 
 ```bash
-export BOUNDRY_INTEL_URL=https://intel.boundry.company
+export BOUNDRY_INTEL_URL=https://registry.boundry.company
 export BOUNDRY_INTEL_TOKEN=<reader token>
 export BOUNDRY_INTEL_AS=<your name>
 ```
@@ -129,7 +129,7 @@ A publisher key proves *who sent* an event, not that its content is true. The an
 
 ## 4. Agents (MCP)
 
-Point an MCP client at `https://intel.boundry.company/mcp`, with the headers
+Point an MCP client at `https://registry.boundry.company/mcp`, with the headers
 `Authorization: Bearer <reader token>` and `Boundry-Operator: <agent name>`. The tools are generated from the AppPort
 manifest by `@appport/mcp`, so they cannot drift from it:
 
@@ -141,7 +141,7 @@ writes, and none takes free-form queries. Without valid headers the endpoint ans
 In Claude Code:
 
 ```bash
-claude mcp add --transport http boundry-intel https://intel.boundry.company/mcp --header "Authorization: Bearer $BOUNDRY_INTEL_TOKEN" --header "Boundry-Operator: claude-code"
+claude mcp add --transport http boundry-intel https://registry.boundry.company/mcp --header "Authorization: Bearer $BOUNDRY_INTEL_TOKEN" --header "Boundry-Operator: claude-code"
 ```
 
 *Verified locally:* `tools/list` and `tools/call` over `POST /mcp` against the running process. The `claude mcp add`

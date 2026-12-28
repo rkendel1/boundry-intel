@@ -205,8 +205,8 @@ Separately, deploying to a hosting platform needs that platform's credentials, w
 
 **This section supersedes §2, §3, §6, §7 and §9**, which describe the managed-authority design that was abandoned.
 
-The service runs as the Docker container `boundry-intel` on the Hetzner host, at `https://intel.boundry.company` (moved
-from `intel.trythissoftware.com`, whose TLS was failing by 2026-12-28: `runbooks/move-intel-to-boundry-company.md`),
+The service runs as the Docker container `boundry-intel` on the Hetzner host, at `https://registry.boundry.company` (moved
+from `intel.trythissoftware.com`, whose TLS was failing by 2026-12-28: `runbooks/move-intel-to-registry-boundry-company.md`),
 behind Caddy, bound to `127.0.0.1:21010`. Storage is an **embedded FeltDB** (`FELTDB_MODE=local`,
 `FELTDB_PATH=/data/intel`) on the Docker volume `boundry_intel_data`. The managed authority is not used and the Fly app
 is gone.
@@ -266,7 +266,7 @@ the `/mcp` route and that one dependency; nothing else depends on it.
 machine:
 
 ```bash
-curl -s https://intel.boundry.company/ready
+curl -s https://registry.boundry.company/ready
 ```
 
 ```bash
