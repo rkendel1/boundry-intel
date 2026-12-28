@@ -365,6 +365,8 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
     const f = item.facts;
     if (item.currency === 'not-seen') flag(item, 'not-seen', 'absent from its source’s latest collection', 'seen in each collection');
     if (item.currency === 'overdue') flag(item, 'overdue', 'its source is past its expected interval', 'a collection within the interval');
+    // Gone from its source: its last state is history, not a condition to report now. Ledger records are history by nature.
+    if (item.currency === 'not-seen' && item.kind !== 'deployment') continue;
     if (item.kind === 'runtime' && f.type === 'container') {
       if (f.state !== 'running') flag(item, 'not-running', `state ${f.state}`);
       else if (f.health === 'unhealthy') flag(item, 'unhealthy', f.healthFailure === 'timeout' ? 'its health check timed out' : 'its health check failed', 'the check succeeds');
@@ -378,7 +380,7 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
       const left = f.certificateExpires && Date.parse(f.certificateExpires) - now.getTime();
       if (left !== undefined && left <= 0) flag(item, 'certificate-expired', `expired ${f.certificateExpires}`, 'a valid certificate');
       else if (left !== undefined && left < CERT_WARNING_DAYS * 86_400_000) flag(item, 'certificate-expiring', `expires ${f.certificateExpires}`, `more than ${CERT_WARNING_DAYS} days left`);
-      const sick = links.get(item.id).filter((l) => l.relation === 'routes to' && byId.get(l.to).facts.health === 'unhealthy');
+      const sick = links.get(item.id).filter((l) => l.relation === 'routes to' && byId.get(l.to).currency !== 'not-seen' && byId.get(l.to).facts.health === 'unhealthy');
       if (f.health === 'healthy' && sick.length) flag(item, 'target-unhealthy', 'the router’s check passes while the container’s check fails', 'the two agree');
     }
     if (item.kind === 'workflow' && f.conclusion === 'failure') flag(item, 'ci-failing', 'the latest default-branch run failed', 'success');
@@ -391,7 +393,7 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
     const repositoryOf = (ref) => String(ref).replace(/(@sha256:.*|:[^/:]*)$/, '');
     for (const item of items) {
       const f = item.facts;
-      if (item.kind !== 'runtime' || f.type !== 'container' || f.state !== 'running' || item.host !== deployment.host || !f.project?.startsWith(deployment.facts.service)) continue;
+      if (item.kind !== 'runtime' || item.currency === 'not-seen' || f.type !== 'container' || f.state !== 'running' || item.host !== deployment.host || !f.project?.startsWith(deployment.facts.service)) continue;
       const wanted = release.artifacts.filter((a) => repositoryOf(a.image) === repositoryOf(f.image));
       if (!wanted.length || wanted.some((a) => a.digest === f.configDigest || a.digest === f.imageId)) continue;
       const sameName = wanted.some((a) => a.image === f.image);

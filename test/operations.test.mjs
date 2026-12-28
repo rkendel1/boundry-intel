@@ -182,6 +182,10 @@ test('a record that stops being seen, and a source that stops collecting, are no
     await host.send(docs.host({ provenance: seen(T1) }), T1);
     await host.send(docs.runtime({ name: 'control', commit: COMMIT, ports: [21000], restartCount: 2, provenance: seen(T1) }), T1);
     assert.deepEqual(await state(), { control: 'current', other: 'not-seen', 'host-1': 'current' });
+    // `other` was unhealthy when last seen. Gone, that is history: the only finding is that it was not seen.
+    const findings = (await s.get('/v1/ops/findings?limit=200')).body.findings;
+    assert.deepEqual(findings.filter((f) => f.id === 'runtime:host-1/container/other').map((f) => f.code), ['not-seen']);
+    assert.ok(!findings.some((f) => f.category === 'failure' || f.code === 'target-unhealthy'));
     const changes = (await s.get('/v1/ops/changes')).body;
     assert.deepEqual(changes.changes.map((c) => [c.record.title, c.fields]), [['control', [{ field: 'restartCount', before: 0, after: 2 }]]]);
     const control = (await s.get('/v1/ops/record?id=runtime:host-1/container/control')).body;
