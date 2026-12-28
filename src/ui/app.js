@@ -1,0 +1,285 @@
+// The operations view. It keeps no copy of the registry: every screen asks the service for the page it shows.
+// Everything from the registry is inserted as text, never as markup.
+const main = document.getElementById('main');
+const session = { get token() { return sessionStorage.getItem('token'); }, get name() { return sessionStorage.getItem('name'); } };
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+class SignedOut extends Error {}
+
+async function api(path, params = {}) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null)).toString();
+  const res = await fetch(`/v1/ops/${path}${query ? `?${query}` : ''}`, { headers: { authorization: `Bearer ${session.token}`, 'boundry-operator': session.name } });
+  if (res.status === 401 || res.status === 403) throw new SignedOut('The token was not accepted.');
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.message ?? `The service answered ${res.status}.`);
+  return body;
+}
+
+/* ---------------------------------------------------------------- pieces */
+const UNKNOWN = () => h('span', { class: 'dim' }, 'unknown');
+const val = (v) => (v === undefined || v === null || v === '' ? UNKNOWN() : String(v));
+const when = (iso) => (iso ? h('time', { datetime: iso, title: iso }, `${iso.slice(0, 16).replace('T', ' ')}Z (${ago(iso)})`) : UNKNOWN());
+function ago(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  const [n, unit] = Math.abs(s) < 3600 ? [s / 60, 'min'] : Math.abs(s) < 172800 ? [s / 3600, 'h'] : [s / 86400, 'd'];
+  return s >= 0 ? `${Math.round(n)} ${unit} ago` : `in ${Math.round(-n)} ${unit}`;
+}
+const image = (s) => (!s ? UNKNOWN() : s.startsWith('sha256:') ? sha(s) : s.length > 60 ? h('span', { title: s }, `${s.slice(0, 57)}…`) : s);
+const sha = (s) => (s ? h('code', { title: s }, s.replace(/^sha256:/, '').slice(0, 12)) : UNKNOWN());
+const recordHref = (id) => `#/record/${encodeURIComponent(id)}`;
+const ref = (id, label) => h('a', { href: recordHref(id) }, label ?? id);
+const external = (url, label) => (/^https?:\/\//.test(url ?? '') ? h('a', { href: url, rel: 'noreferrer', target: '_blank' }, label ?? url) : (label ?? url ?? UNKNOWN()));
+const tag = (text, tone, title) => h('span', { class: `tag ${tone ?? ''}`, title }, text);
+const EVIDENCE = {
+  observed: 'Observed: a collector saw this in the running system.',
+  declared: 'Declared: an authority (GitHub, the CI ledger) states this. Not observed running.',
+};
+const evidence = (r) => tag(r.evidence, '', EVIDENCE[r.evidence]);
+const currency = (r) => (r.currency === 'current' ? tag('current', 'ok', 'Seen in its source’s latest collection') : tag(r.currency === 'overdue' ? 'source overdue' : 'not seen lately', 'warn', 'Last observed values are shown; they may no longer be true.'));
+const flags = (r) => r.attention.map((a) => tag(a.label, ['unhealthy', 'route-down', 'unit-failed', 'target-unhealthy', 'not-running', 'ci-failing'].includes(a.code) ? 'bad' : 'warn'));
+const health = (v) => (v ? tag(v, v === 'healthy' ? 'ok' : v === 'unhealthy' || v === 'down' ? 'bad' : 'warn') : UNKNOWN());
+const linked = (r, pick) => r.linked.filter(pick);
+const refs = (list) => (list.length ? list.map((l, i) => [i ? ', ' : '', ref(l.id, l.title)]) : UNKNOWN());
+
+function table(heads, rows, empty = 'Nothing recorded.') {
+  if (!rows.length) return h('p', { class: 'dim' }, empty);
+  return h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))), h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map((c) => h('td', {}, c)))))));
+}
+
+/** A table over one server-filtered page of records, with its own pager. */
+async function pagedRecords(params, heads, row, empty, offsetState = { offset: 0 }) {
+  const box = h('div', {});
+  async function draw() {
+    const page = await api('records', { limit: 50, ...params, offset: offsetState.offset });
+    const last = page.offset + page.records.length;
+    box.replaceChildren(
+      table(heads, page.records.map(row), empty),
+      h('div', { class: 'pager' },
+        h('span', { class: 'dim' }, page.total ? `${page.offset + 1}–${last} of ${page.total}` : '0 records'),
+        page.total > page.limit && h('button', { type: 'button', disabled: page.offset === 0, onclick: () => { offsetState.offset = Math.max(0, page.offset - page.limit); draw().catch(fail); } }, 'Previous'),
+        page.total > page.limit && h('button', { type: 'button', disabled: last >= page.total, onclick: () => { offsetState.offset = last; draw().catch(fail); } }, 'Next')),
+    );
+  }
+  await draw();
+  return box;
+}
+
+/* ---------------------------------------------------------------- views */
+const views = {};
+
+views.overview = async () => {
+  const o = await api('overview');
+  const list = (query, text) => h('a', { href: `#/records?${new URLSearchParams(query)}` }, text);
+  const overdue = o.sources.filter((s) => s.state !== 'current');
+  return [
+    h('h1', {}, 'Overview'),
+    h('p', { class: 'dim' }, 'As of ', when(o.at), '. Counts are of records held; a record existing does not mean the thing it describes is healthy.'),
+    overdue.length > 0 && h('div', { class: 'notice' }, `${overdue.length} source(s) have not collected on schedule, so their records may be out of date: `, overdue.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
+    h('div', { class: 'columns' },
+      h('section', {}, h('h2', {}, 'Needs attention'),
+        table(['What', 'Records'], o.exceptions.map((e) => [e.label, list({ attention: e.code }, e.count)]), 'No record states a problem. That is not proof there is none.')),
+      h('section', {}, h('h2', {}, 'Inventory'),
+        table(['Kind', 'Records'], Object.entries(o.byKind).sort().map(([k, n]) => [k, list({ kind: k }, n)]))),
+      h('section', {}, h('h2', {}, 'Running (last observed)'),
+        table(['', ''], [['Containers running', `${o.running.containers} of ${o.running.containersSeen} seen`], ['Services active', o.running.services]]),
+        h('h2', {}, 'Evidence'),
+        table(['Class', 'Records'], [['Observed', list({ evidence: 'observed' }, o.byEvidence.observed)], ['Declared', list({ evidence: 'declared' }, o.byEvidence.declared)], ['Verified', `${o.byEvidence.verified} — no source records functional verification yet`]]),
+        h('h2', {}, 'Currency'),
+        table(['State', 'Records'], [['Current', list({ currency: 'current' }, o.byCurrency.current)], ['Not in latest collection', list({ currency: 'not-seen' }, o.byCurrency['not-seen'])], ['Source overdue', list({ currency: 'overdue' }, o.byCurrency.overdue)], ['Revised since first recorded', h('a', { href: '#/changes' }, o.revised)]])),
+      h('section', {}, h('h2', {}, 'Not collected'),
+        table(['System', 'Would tell us'], o.missingSystems.map((m) => [m.system, m.holds]), 'Every expected system has contributed records.'),
+        h('h2', {}, 'Sources'),
+        table(['Source', 'Records', 'Last collected'], o.sources.map((s) => [s.name, s.records, when(s.lastCollectedAt)])))),
+  ];
+};
+
+const FILTERS = ['q', 'kind', 'source', 'evidence', 'currency', 'host', 'attention', 'outcome'];
+views.records = async (_, query) => {
+  const [o, hosts] = await Promise.all([api('overview'), api('records', { kind: 'host', limit: 200 })]);
+  const params = Object.fromEntries(FILTERS.map((k) => [k, query.get(k) ?? '']));
+  const select = (name, label, options) => h('select', {
+    'aria-label': label,
+    onchange: (e) => { const next = new URLSearchParams(query); if (e.target.value) next.set(name, e.target.value); else next.delete(name); location.hash = `#/records?${next}`; },
+  }, h('option', { value: '' }, label), options.map(([value, text]) => h('option', { value, selected: params[name] === value }, text)));
+  return [
+    h('h1', {}, params.q ? `Records matching “${params.q}”` : 'Records'),
+    h('div', { class: 'filters' },
+      select('kind', 'Any type', Object.keys(o.byKind).sort().map((k) => [k, k])),
+      select('source', 'Any source', o.sources.map((s) => [s.publisherId, s.name])),
+      select('evidence', 'Any evidence', [['observed', 'Observed'], ['declared', 'Declared']]),
+      select('currency', 'Any currency', [['current', 'Current'], ['not-seen', 'Not in latest collection'], ['overdue', 'Source overdue']]),
+      select('host', 'Any host', hosts.records.map((r) => [r.host, r.host])),
+      select('attention', 'Any condition', [['any', 'Needs attention'], ...o.exceptions.map((e) => [e.code, e.label])]),
+      select('outcome', 'Any deploy outcome', Object.keys(o.outcomes).sort().map((v) => [v, v])),
+      [...query.keys()].length > 0 && h('a', { href: '#/records' }, 'Clear')),
+    await pagedRecords(params, ['Name', 'Type', 'Evidence', 'Currency', 'Last observed', 'Source', 'Condition'],
+      (r) => [ref(r.id, r.title), r.kind, evidence(r), currency(r), when(r.lastObservedAt), r.sourceSystem, flags(r)],
+      'No record matches. This means nothing recorded matches, not that nothing exists.'),
+  ];
+};
+
+views.hosts = async () => {
+  const hosts = await api('records', { kind: 'host', limit: 200 });
+  const out = [h('h1', {}, 'Hosts and runtime')];
+  if (!hosts.records.length) out.push(h('p', { class: 'dim' }, 'No host has been collected.'));
+  for (const host of hosts.records) {
+    const f = host.facts;
+    out.push(
+      h('h2', {}, ref(host.id, host.title), ' ', currency(host)),
+      h('p', { class: 'dim' }, [f.os, f.kernel, f.arch, f.cpus && `${f.cpus} CPUs`, f.memoryBytes && `${(f.memoryBytes / 2 ** 30).toFixed(1)} GiB memory`].filter(Boolean).join(' · '), ' · observed ', when(host.lastObservedAt), '. Resource usage is not collected.'),
+      await pagedRecords({ kind: 'runtime', host: host.host, limit: 100, sort: 'title' }, ['Name', 'Type', 'State', 'Health', 'Image', 'Commit', 'Repository', 'Routes', 'Started', 'Restarts', 'Ports'],
+        (r) => [[ref(r.id, r.title), ' ', r.currency !== 'current' && currency(r)], r.facts.type, r.facts.state === 'running' || r.facts.state === 'active' ? r.facts.state : tag(r.facts.state ?? 'unknown', 'bad'), health(r.facts.health), image(r.facts.image), sha(r.facts.commit), refs(linked(r, (l) => l.relation === 'built from')), refs(linked(r, (l) => l.relation === 'routes to')), when(r.facts.startedAt), val(r.facts.restartCount), val(r.facts.ports?.join(', '))],
+        'No container or service observed on this host.'),
+    );
+  }
+  return out;
+};
+
+views.deployments = async () => [
+  h('h1', {}, 'Deployments'),
+  h('p', { class: 'dim' }, 'From the CI deployment ledger. “Committed” is the ledger’s outcome for a deployment; it is not proof the service is healthy now. A container is matched to a build when its image digest, or failing that its image reference, is one of the build’s artifacts; each record says which.'),
+  await pagedRecords({ kind: 'deployment', sort: '-started' }, ['Started', 'Service', 'Host', 'Release', 'Commit', 'Outcome', 'Rolled back to', 'Image seen running in'],
+    (r) => [when(r.facts.startedAt), [ref(r.id, r.facts.service), ' ', r.facts.latestForTarget && tag('latest for target')], val(r.host), ref(`build:${r.facts.ledger}/${r.facts.releaseId}`, r.facts.releaseId), sha(r.facts.commit), tag(r.facts.outcome, r.facts.outcome === 'committed' ? 'ok' : 'bad'), r.facts.restoredReleaseId ?? '—',
+      r.facts.runningIn.length ? r.facts.runningIn.map((id) => ref(id, id.split('/').pop())) : h('span', { class: 'dim' }, 'not established')],
+    'No deployment recorded.'),
+  h('h2', {}, 'Builds'),
+  await pagedRecords({ kind: 'build' }, ['Build', 'Commit', 'Artifacts', 'Deployments', 'Running in'],
+    (r) => [ref(r.id, r.title), sha(r.facts.commit), r.facts.artifacts, refs(linked(r, (l) => l.relation === 'deployed build')), refs(linked(r, (l) => l.relation === 'runs build'))], 'No build recorded.'),
+];
+
+views.routes = async () => [
+  h('h1', {}, 'Routes and certificates'),
+  h('p', { class: 'dim' }, 'Health is Edge’s own upstream check. A “tcp” check only shows that a port accepts connections, not that the application works.'),
+  await pagedRecords({ kind: 'route', sort: 'title', limit: 100 }, ['Route', 'Domains', 'Upstream', 'Container', 'Container health', 'Route health', 'Check', 'Certificate expires', 'Condition'],
+    (r) => {
+      const targets = linked(r, (l) => l.relation === 'routes to');
+      return [[ref(r.id, r.title), ' ', !r.facts.enabled && tag('disabled'), r.currency !== 'current' && currency(r)], (r.facts.domains ?? []).map((d, i) => [i ? ', ' : '', external(`https://${d}`, d)]), h('code', {}, r.facts.upstreams.join(', ')), refs(targets), targets.length ? targets.map((t) => health(t.health)) : UNKNOWN(), health(r.facts.health), val(r.facts.checks.join(', ')), when(r.facts.certificateExpires), flags(r)];
+    }, 'No route observed.'),
+];
+
+views.dependencies = async () => {
+  const [sources, relationships] = await Promise.all([api('sources'), pagedRecords({ kind: 'relationship' }, ['Relationship', 'Evidence'], (r) => [ref(r.id, r.title), evidence(r)], 'No relationship record exists.')]);
+  const has = (system) => sources.expected.find((s) => s.system === system)?.records ?? 0;
+  return [
+    h('h1', {}, 'Dependencies and configuration'),
+    h('div', { class: 'notice' }, 'Coverage gap: dependencies and configuration are not collected. An empty list here does not mean a component has no dependencies or needs no configuration.'),
+    table(['Source', 'Would tell us', 'State'], sources.expected.filter((s) => ['resolver', 'appboundry', 'feltdb'].includes(s.system)).map((s) => [s.system, s.holds, has(s.system) ? `${has(s.system)} records` : tag('not connected', 'warn')])),
+    h('h2', {}, 'Declared relationships'),
+    relationships,
+    h('p', {}, 'Links that records do establish (repository, host, build, route target) are on each record’s page.'),
+  ];
+};
+
+views.changes = async (_, query) => {
+  const offset = Number(query.get('offset') ?? 0);
+  const c = await api('changes', { offset });
+  return [
+    h('h1', {}, 'Changes'),
+    h('p', { class: 'dim' }, 'Records whose content changed since it was first recorded, newest first. Only the previous and current values are compared here; full history is on each record.'),
+    table(['Recorded', 'Record', 'Type', 'Changed'], c.changes.map((x) => [when(x.at), ref(x.record.id, x.record.title), x.record.kind,
+      x.fields.map((f) => h('div', {}, h('b', {}, f.field), ': ', h('span', { class: 'mono dim' }, brief(f.before)), ' → ', h('span', { class: 'mono' }, brief(f.after))))]), 'Nothing has been revised.'),
+    h('div', { class: 'pager' }, h('span', { class: 'dim' }, `${c.total} revised records`),
+      offset > 0 && h('a', { href: `#/changes?offset=${Math.max(0, offset - 50)}` }, 'Newer'),
+      offset + c.changes.length < c.total && h('a', { href: `#/changes?offset=${offset + c.changes.length}` }, 'Older')),
+  ];
+};
+const brief = (v) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s === 'null' ? '(none)' : s.length > 90 ? `${s.slice(0, 90)}…` : s; };
+
+views.sources = async () => {
+  const s = await api('sources');
+  return [
+    h('h1', {}, 'Sources and collection'),
+    h('p', { class: 'dim' }, 'A source is one publisher identity. “Expected every” is this view’s configured expectation of the deployed schedules, not something the source declares. Failed or attempted runs are not recorded in the registry yet; only what arrived is shown.'),
+    table(['Source', 'Systems', 'Records', 'Missing from latest run', 'Last successful submission', 'Expected every', 'State'], s.sources.map((x) => [
+      h('a', { href: `#/records?source=${encodeURIComponent(x.publisherId)}` }, x.name), x.systems.join(', ') || '—', x.records, x.notSeen ? h('a', { href: `#/records?source=${encodeURIComponent(x.publisherId)}&currency=not-seen` }, x.notSeen) : 0,
+      x.lastCollectedAt ? when(x.lastCollectedAt) : 'never', x.expectedHours ? `${x.expectedHours} h` : '—', tag(x.state.replace('-', ' '), x.state === 'current' ? 'ok' : 'warn')])),
+    h('h2', {}, 'Coverage'),
+    table(['System', 'Would tell us', 'Records'], s.expected.map((e) => [e.system, e.holds, e.records || tag('none collected', 'warn')])),
+  ];
+};
+
+views.record = async (id) => {
+  const r = await api('record', { id });
+  const s = r.summary;
+  const fields = Object.entries(r.document).filter(([k]) => !['schema', 'kind', 'provenance'].includes(k));
+  const linkRows = (list) => list.map((l) => [l.direction === 'out' ? l.relation : `← ${l.relation}`, ref(l.to, l.record.title), l.record.kind, l.record.facts.health || l.record.facts.state ? [l.record.facts.health && health(l.record.facts.health), l.record.facts.state && ` ${l.record.facts.state}`] : '—', tag(l.basis, l.basis === 'stated' ? '' : 'warn', l.rule), h('span', { class: 'dim' }, l.rule, l.via ? [' (through ', ref(l.via), ')'] : '')]);
+  return [
+    h('h1', {}, s.title),
+    h('p', {}, h('code', {}, s.id), ' · ', s.kind, ' · revision ', s.revision, ' ', evidence(s), currency(s), flags(s)),
+    h('div', { class: 'columns' },
+      h('section', {}, h('h2', {}, 'What is recorded'),
+        table(['Field', 'Value'], fields.map(([k, v]) => [k, typeof v === 'string' && /^(repository|host|build):/.test(v) && k !== 'id' ? ref(v) : typeof v === 'object' ? h('pre', {}, JSON.stringify(v, null, 2)) : external(k === 'url' ? v : null, String(v))]))),
+      h('section', {}, h('h2', {}, 'Evidence'),
+        table(['', ''], [
+          ['Class', EVIDENCE[s.evidence]],
+          ['Source', [r.document.provenance.source.system, r.document.provenance.source.locator && [' · ', external(r.document.provenance.source.locator)]]],
+          ['Asserted by', `${r.document.provenance.assertedBy.type} ${r.document.provenance.assertedBy.id}`],
+          ['This content first observed', when(s.observedAt)],
+          ['Last observed', when(s.lastObservedAt)],
+          ['Last collected', when(s.lastCollectedAt)],
+          ['Recorded by the registry', when(r.recordedAt)],
+          ['Verified', 'No functional verification recorded.'],
+          ['Digest', h('code', {}, r.digest)],
+        ]))),
+    h('h2', {}, 'Linked records'),
+    table(['Relation', 'Record', 'Type', 'State', 'Basis', 'Why'], linkRows(r.links), 'No link is established by the fields recorded. That is not proof the component stands alone.'),
+    r.further.length > 0 && [h('h2', {}, 'One step further'), table(['Relation', 'Record', 'Type', 'State', 'Basis', 'Why'], linkRows(r.further))],
+    h('h2', {}, `Observations (${r.observationCount}${r.observationCount > r.observations.length ? `, newest ${r.observations.length} shown` : ''})`),
+    table(['Observed', 'Collected', 'Source', 'Result', 'Revision', 'Commit', 'Run'], r.observations.map((o) => [when(o.observedAt), when(o.collectedAt), o.source, o.outcome, o.revision, sha(o.commit), o.run?.url ? external(o.run.url, 'run') : (o.run ? brief(o.run) : '—')])),
+    h('h2', {}, `History (${r.history.length} revision${r.history.length === 1 ? '' : 's'})`),
+    r.history.slice().reverse().map((v) => h('details', {}, h('summary', {}, `Revision ${v.revision} · recorded `, when(v.recordedAt), v.supersededAt ? [' · superseded ', when(v.supersededAt)] : ' · current'), h('pre', {}, JSON.stringify(v.document, null, 2)))),
+  ];
+};
+
+/* ---------------------------------------------------------------- shell */
+const NAV = [['overview', 'Overview'], ['records', 'Records'], ['hosts', 'Hosts'], ['deployments', 'Deployments'], ['routes', 'Routes'], ['dependencies', 'Dependencies'], ['changes', 'Changes'], ['sources', 'Sources']];
+
+function signIn(message) {
+  sessionStorage.clear();
+  document.getElementById('signout').hidden = true;
+  document.getElementById('nav').replaceChildren();
+  const name = h('input', { name: 'name', required: true, autocomplete: 'username', placeholder: 'Your name (recorded in the access log)' });
+  const token = h('input', { name: 'token', type: 'password', required: true, autocomplete: 'current-password', placeholder: 'Read-only token' });
+  main.replaceChildren(h('form', {
+    class: 'signin',
+    onsubmit: (e) => { e.preventDefault(); sessionStorage.setItem('token', token.value.trim()); sessionStorage.setItem('name', name.value.trim()); render(); },
+  }, h('h1', {}, 'Sign in'), h('p', { class: 'dim' }, 'Use the read-only token. It stays in this browser tab and is sent only to this service.'), message && h('p', { class: 'notice' }, message), name, token, h('button', { type: 'submit' }, 'Sign in')));
+}
+
+function fail(error) {
+  if (error instanceof SignedOut) return signIn(error.message);
+  main.replaceChildren(h('h1', {}, 'Unavailable'), h('p', { class: 'notice' }, `The registry could not be read: ${error.message} Nothing shown earlier should be assumed current.`), h('button', { type: 'button', onclick: () => render() }, 'Try again'));
+}
+
+let turn = 0;
+async function render() {
+  if (!session.token || !session.name) return signIn();
+  const mine = ++turn;
+  const [path, search = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const [name = 'overview', ...rest] = path.split('/');
+  const view = views[name] ?? views.overview;
+  document.getElementById('signout').hidden = false;
+  document.getElementById('nav').replaceChildren(...NAV.map(([key, text]) => h('a', { href: `#/${key}`, 'aria-current': key === (name || 'overview') ? 'page' : null }, text)));
+  main.replaceChildren(h('p', { class: 'dim' }, 'Loading…'));
+  try {
+    const content = await view(decodeURIComponent(rest.join('/')), new URLSearchParams(search));
+    if (mine === turn) main.replaceChildren(...content.flat(Infinity).filter(Boolean));
+  } catch (error) {
+    if (mine === turn) fail(error);
+  }
+}
+
+document.getElementById('search').addEventListener('submit', (e) => { e.preventDefault(); location.hash = `#/records?${new URLSearchParams({ q: document.getElementById('q').value })}`; });
+document.getElementById('signout').addEventListener('click', () => signIn());
+addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+render();

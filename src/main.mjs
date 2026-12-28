@@ -28,6 +28,7 @@ import { IngestionMonitor, IntelInspector } from './inspection.mjs';
 import { createIntelApplication } from './capabilities.mjs';
 import { assertPersistentMount, describeConfig, resolveRuntimeConfig, ConfigurationError } from './config.mjs';
 import { startIntelServer } from './server.mjs';
+import { OperationsView } from './operations.mjs';
 import { KnowledgeReader, KnowledgeStore, repositoryIdOf } from './knowledge/index.mjs';
 
 /**
@@ -152,6 +153,7 @@ export async function main() {
     store,
     readiness,
     application,
+    operations: new OperationsView({ db, publishers }),
     monitor,
     log,
     onShutdown: async () => {

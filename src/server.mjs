@@ -35,6 +35,11 @@
  * | GET    | `/appport/manifest`             | reader       |
  * | POST   | `/appport`                      | reader       |
  * | POST   | `/mcp`                          | reader       |
+ * | GET    | `/v1/ops/{overview,records,record,changes,sources}` | reader |
+ * | GET    | `/`, `/ui/app.js`, `/ui/app.css`| anyone       |
+ *
+ * The last row is the operations view: a static page that holds no data and no credential. Everything it shows it
+ * reads from `/v1/ops/*` with the token its user types in.
  *
  * "reader" is the operator token or the read-only reader token (`capabilities.mjs`). The last four routes are the
  * inspection surface: AppPort's own HTTP binding and the MCP projection of the same application, mounted only when an
@@ -43,6 +48,7 @@
  * operator authentication to its caller; this module is that caller, and it refuses the routes rather than exposing
  * `issue` and `revoke` to anyone who can reach the port.
  */
+import { readFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 
@@ -55,6 +61,19 @@ import { PUBLISHER_SCOPES, PUBLISHER_SUBJECT_KINDS } from './publishers.mjs';
 import { describeConfig } from './config.mjs';
 import { readerIdentity } from './capabilities.mjs';
 import { subjectOf } from './contract.mjs';
+
+/** The operations view's files, read once. Nothing outside this list is served. */
+const UI = Object.freeze(Object.fromEntries(
+  [['/', 'index.html', 'text/html'], ['/ui/app.js', 'app.js', 'text/javascript'], ['/ui/app.css', 'app.css', 'text/css']]
+    .map(([path, file, type]) => [path, { type: `${type}; charset=utf-8`, text: readFileSync(new URL(`./ui/${file}`, import.meta.url), 'utf8') }]),
+));
+/** The page runs only its own script and talks only to this service. */
+const UI_HEADERS = Object.freeze({
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+});
 
 /** Compares two tokens without leaking their length difference through timing. */
 function sameToken(presented, expected) {
@@ -120,12 +139,13 @@ async function readJson(request, maxBodyBytes) {
  *   store?: import('./store.mjs').RegistryStore,
  *   readiness: () => Promise<{ ready: boolean, detail?: string }>,
  *   application?: import('@appport/core').AppPortApplication,
+ *   operations?: import('./operations.mjs').OperationsView,
  *   monitor?: import('./inspection.mjs').IngestionMonitor,
  *   log?: (entry: object) => void,
  *   now?: () => Date,
  * }} parts
  */
-export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, monitor, log = defaultLog, now = () => new Date() }) {
+export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, operations, monitor, log = defaultLog, now = () => new Date() }) {
   const operatorEnabled = Boolean(config.operatorToken);
   const credentials = { operatorToken: config.operatorToken, readerToken: config.readerToken ?? null, now };
 
@@ -197,7 +217,30 @@ export function createIntelHandler({ config, publishers, events, registry, store
     return name;
   };
 
+  const view = (answer) => async (request) => {
+    reader(request);
+    if (!operations) throw new RequestError(404, 'NOT_FOUND', 'no such route');
+    const body = await answer(Object.fromEntries(new URL(request.url, 'http://localhost').searchParams));
+    if (body === null) throw new RequestError(404, 'NOT_FOUND', 'nothing is recorded under this id');
+    return { status: 200, body };
+  };
+
   const routes = [
+    // ── Operations view: static shell, then read-only data behind the reader boundary ────────────────────────
+    ...Object.entries(UI).map(([path, file]) => ({
+      method: 'GET',
+      path: new RegExp(`^${path.replace(/\./g, '\\.')}$`),
+      handle: async () => {
+        if (!operations) throw new RequestError(404, 'NOT_FOUND', 'no such route');
+        return { status: 200, raw: { headers: { 'content-type': file.type, ...UI_HEADERS }, text: file.text } };
+      },
+    })),
+    { method: 'GET', path: /^\/v1\/ops\/overview$/, handle: view(() => operations.overview()) },
+    { method: 'GET', path: /^\/v1\/ops\/records$/, handle: view((query) => operations.records(query)) },
+    { method: 'GET', path: /^\/v1\/ops\/record$/, handle: view((query) => operations.record(query.id ?? '')) },
+    { method: 'GET', path: /^\/v1\/ops\/changes$/, handle: view((query) => operations.changes(query)) },
+    { method: 'GET', path: /^\/v1\/ops\/sources$/, handle: view(() => operations.sources()) },
+
     // ── Liveness and readiness ───────────────────────────────────────────────
     {
       method: 'GET',

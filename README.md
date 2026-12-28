@@ -251,6 +251,23 @@ The `intel` CLI (`npm run intel -- status`) is a client of the AppPort endpoint.
 read-only `BOUNDRY_INTEL_READER_TOKEN`, plus a `Boundry-Operator` name. No capability writes, and none accepts a query or
 a collection name. How to connect, read, export and diagnose: [`docs/operator-guide.md`](docs/operator-guide.md).
 
+## Operations view
+
+`/` serves a read-only page for people: overview, inventory with search and filters, hosts and runtime, deployments,
+routes and certificates, coverage gaps, changes, sources, and a page per record with its evidence and history. The page
+holds no data; it reads `/v1/ops/*` with the reader token and name its user types in (kept in that browser tab only).
+
+`src/operations.mjs` derives everything from records, observations and publishers and stores nothing. Three rules are
+worth knowing before trusting what it shows:
+
+- **No link is invented.** A link is `stated` (a record names the other) or `matched` (equal image digest or reference,
+  commit, or published port), and says which. No record states a dependency, so none is shown.
+- **Old is not current.** A record absent from its source's latest collection, or whose source is overdue
+  (`EXPECTED_HOURS`, matching the deployed schedules), is marked. Change the schedules and change those numbers.
+- **Nothing is `verified`.** Records are observed or declared.
+
+Failed or skipped collection runs are not recorded by the registry, so the view cannot show them.
+
 ## Boundry knowledge
 
 `src/knowledge/` makes Boundry Intel the home of Boundry's understanding of its own repositories: a commit is ingested
