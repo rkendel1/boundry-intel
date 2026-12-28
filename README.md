@@ -265,6 +265,10 @@ worth knowing before trusting what it shows:
 - **Old is not current.** A record absent from its source's latest collection, or whose source is overdue
   (`EXPECTED_HOURS`, matching the deployed schedules), is marked. Change the schedules and change those numbers.
 - **Nothing is `verified`.** Records are observed or declared.
+- **Health is stated by what was tested**: `reachability` (a port answered), `application` (a health endpoint said so),
+  `container` (a command or unrecorded check), and `functional`, which nothing performs. A level with no result is unknown.
+- **Identity is `exact` only on an equal digest.** A match by image name is shown as that and never counts as deployed.
+- **Findings** (`GET /v1/ops/findings`) are `failure`, `drift`, `investigate`, `stale` or `evidence` (a gap).
 
 Collectors report each run to `POST /v1/collections` with their publisher key (`{ collectedAt, ok, accepted, failed,
 incomplete, run? }`, `src/collections.mjs`), so a failing source differs from a quiet one. A source that reports nothing
