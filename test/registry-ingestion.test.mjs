@@ -301,15 +301,15 @@ test('the read surface returns observations with the record', async () => {
   }
 });
 
-test('a version 4 store evolves to version 5 with its records untouched', async () => {
+test('a version 4 store evolves to the current version with its records untouched', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'registry-v4-'));
-  const v4 = Object.fromEntries(Object.entries(BOUNDRY_INTEL_CONTRACT.collections).filter(([name]) => name !== OBSERVATION_COLLECTIONS.observations));
+  const v4 = Object.fromEntries(Object.entries(BOUNDRY_INTEL_CONTRACT.collections).filter(([name]) => name !== OBSERVATION_COLLECTIONS.observations && name !== 'registry_collections'));
   const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel-registry', path: dir, access: 'shared' });
   try {
     await db.stateContract.evolve(defineStateContract({ name: APPLICATION_NAME, version: 4, collections: v4 }));
     const before = await new RegistryStore(db).assert(submission().document);
     assert.equal(await prepare(db), true);
-    assert.equal(APPLICATION_VERSION, 5);
+    assert.equal(APPLICATION_VERSION, 6);
     assert.equal((await new RegistryStore(db).get(SUBJECT)).digest, before.digest);
   } finally {
     await db.close();

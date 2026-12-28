@@ -266,7 +266,9 @@ worth knowing before trusting what it shows:
   (`EXPECTED_HOURS`, matching the deployed schedules), is marked. Change the schedules and change those numbers.
 - **Nothing is `verified`.** Records are observed or declared.
 
-Failed or skipped collection runs are not recorded by the registry, so the view cannot show them.
+Collectors report each run to `POST /v1/collections` with their publisher key (`{ collectedAt, ok, accepted, failed,
+incomplete, run? }`, `src/collections.mjs`), so a failing source differs from a quiet one. A source that reports nothing
+is shown as such, not as successful.
 
 ## Boundry knowledge
 
