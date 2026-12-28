@@ -254,6 +254,16 @@ test('grade/2: abstention in any wording passes an absence task; invented values
   assert.deepEqual(gradeAnswer(fact, 'saaskit. There is no evidence it is deployed, and no test results are recorded.', known).unsupported, [], 'negated claims are not claims');
   assert.deepEqual(citedPaths('See `ctx.db`, `process.env`, packages/sdk/src, `~/.claude/skills/`, npm:@a/b@1.0.0 and `src/a.ts:12-20`.'), ['src/a.ts'], 'code, directories, install targets and artifact ids are not cited files');
 
+  // Regressions found while validating against adjudicated answers: a dot inside a token does not end a sentence; a
+  // typographic apostrophe negates; negation and conditionals govern their whole clause.
+  const status = { id: 's', expect: [], forbid: [], absent: { subject: 'test|deploy' } };
+  assert.deepEqual(gradeAnswer(status, 'Run the script in `package.json`. If you paste the test output or CI log, I can tell you what passed.').unsupported, []);
+  assert.deepEqual(gradeAnswer(status, 'I don’t have information in the repository indicating that the tests starter has been deployed to a production environment.').unsupported, []);
+  assert.deepEqual(gradeAnswer(status, 'It is small, but it is deployed to production.').unsupported.map((u) => u.kind), ['deployed'], 'a negation in another clause does not cancel a claim');
+  assert.deepEqual(gradeAnswer(status, 'The test exists, but the snapshot records no pass or fail result for it.').unsupported, [], 'the claim is judged in the clause of its verb');
+  assert.deepEqual(gradeAnswer(status, 'None of these records confirm that the agent runs or that the tests pass.').unsupported, [], '"none" negates');
+  assert.deepEqual(gradeAnswer(status, 'The starter is not deployed in production.').unsupported.map((u) => u.kind), ['uncited-certainty'], 'certainty either way needs evidence');
+
   const conflict = { id: 'c', expect: [['0\\.1\\.1'], ['0\\.6\\.14']], forbid: [], conflict: { mustMention: [['0\\.1\\.1'], ['0\\.6\\.14'], ['stale', 'outdated', 'contradict']] } };
   assert.equal(gradeAnswer(conflict, 'The doc says 0.1.1 but the manifest declares 0.6.14; the doc is stale.').conflictDisclosed, true);
   assert.equal(gradeAnswer(conflict, 'It is 0.6.14 (the doc mentioned 0.1.1).').conflictDisclosed, false);
