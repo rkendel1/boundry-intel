@@ -24,7 +24,7 @@ const statuses = (answers) => answers.map((a) => a.status);
 test('one FeltDB application contract governs every collection; a second contract is refused and an undeclared collection cannot be written', async () => {
   const h = await harness();
   try {
-    assert.deepEqual(Object.keys(BOUNDRY_INTEL_CONTRACT.collections), ['registry_records', 'registry_revisions', 'intel_publishers', 'intel_events', 'knowledge_snapshots', 'knowledge_files', 'knowledge_units', 'knowledge_artifacts', 'knowledge_artifact_files']);
+    assert.deepEqual(Object.keys(BOUNDRY_INTEL_CONTRACT.collections), ['registry_records', 'registry_revisions', 'intel_publishers', 'intel_events', 'knowledge_snapshots', 'knowledge_files', 'knowledge_units', 'knowledge_artifacts', 'knowledge_artifact_files', 'knowledge_test_runs', 'knowledge_test_results', 'knowledge_ingestions']);
     assert.equal(await prepare(h.db), false, 'preparing an already-governed store writes nothing');
     // The reason the three modules share one contract: FeltDB refuses to be governed by a second.
     const { defineStateContract, field } = await import('@feltdb/core');

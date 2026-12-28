@@ -124,6 +124,36 @@ export const DATASETS = Object.freeze({
     sensitivity: 'Paths, blob ids and identifiers of published files. No content.',
     readVia: ['intel.knowledge.context'],
   },
+  [KNOWLEDGE_COLLECTIONS.testRuns]: {
+    title: 'Test runs',
+    description: 'Recorded executions of a repository\'s tests at a commit: command, environment, start and finish, exit code and counts. Recorded only from a clean checkout; the evidence behind authority.tested.',
+    classification: 'raw-observation',
+    timeField: 'finishedAt',
+    provenanceFields: ['repositoryId', 'commit', 'command', 'environment', 'startedAt', 'finishedAt', 'exitCode', 'recordedBy'],
+    retention: 'Kept indefinitely: a run at an older commit becomes stale evidence, not deleted.',
+    sensitivity: 'Test names and file paths of the repository. As private as the repository.',
+    readVia: ['intel.knowledge.context', 'intel.knowledge.coverage'],
+  },
+  [KNOWLEDGE_COLLECTIONS.testResults]: {
+    title: 'Test results',
+    description: 'One test\'s outcome in one recorded run, with the identity the test runner gives it (file, line, name).',
+    classification: 'raw-observation',
+    timeField: null,
+    provenanceFields: ['runId', 'file', 'line', 'name', 'status'],
+    retention: 'Kept indefinitely, with its run.',
+    sensitivity: 'Test names and file paths. As private as the repository.',
+    readVia: ['intel.knowledge.context'],
+  },
+  [KNOWLEDGE_COLLECTIONS.ingestions]: {
+    title: 'Ingestion attempts',
+    description: 'Every attempt to ingest a repository revision, successful or not: when, which revision, the outcome and the error. What coverage and freshness are computed from.',
+    classification: 'raw-observation',
+    timeField: 'finishedAt',
+    provenanceFields: ['repositoryId', 'rev', 'commit', 'startedAt', 'finishedAt', 'status', 'error'],
+    retention: 'Kept indefinitely.',
+    sensitivity: 'Repository names, revisions and error messages.',
+    readVia: ['intel.knowledge.coverage'],
+  },
 });
 
 /** A caller's mistake, as opposed to a storage failure. The capability layer turns it into `INVALID_INPUT`. */

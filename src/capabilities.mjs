@@ -210,6 +210,13 @@ function knowledgeCapabilities(knowledge, read) {
       (args) => knowledge.context(args),
     ),
     read(
+      'intel.knowledge.coverage',
+      'What Boundry knowledge covers and how fresh it is, as observed facts: per repository whether it is expected, its current snapshot and extractor, the last ingestion attempt and failures since the last success, the configured mirror\'s head and the files changed since the snapshot, release artifacts and recorded test runs; expected repositories with no snapshot; and dependency conflicts across repositories.',
+      obj({ repository }),
+      { ...open, required: ['schema', 'repositories', 'missing', 'conflicts', 'limitations'] },
+      (args) => knowledge.coverage(args),
+    ),
+    read(
       'intel.knowledge.source',
       'Read up to 200 lines of one file of an ingested snapshot, from git at that commit, with its blob id. For following up a finding.',
       obj({

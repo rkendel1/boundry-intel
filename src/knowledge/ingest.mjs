@@ -23,13 +23,34 @@ const BATCH = 200;
  * @param {{ dir: string, repository: { host?: string, owner: string, name: string }, rev?: string, ref?: string, ingestedBy?: string }} options
  * @returns {Promise<{ status: 'ingested' | 'unchanged', snapshot: object, stats: object }>}
  */
-export async function ingestRepository(store, { dir, repository, rev = 'HEAD', ref = null, ingestedBy = 'job:knowledge-ingest' }) {
+/**
+ * Ingests and records the attempt, whatever its outcome (`knowledge_ingestions`): `ingested`, `unchanged`, or `failed`
+ * with the error. A failure writes no snapshot, so the known-good current snapshot stays current; the failed attempt is
+ * still visible to coverage and freshness reports. The error is rethrown.
+ */
+export async function ingestRepository(store, options) {
+  const startedAt = store.now().toISOString();
+  const repositoryId = repositoryIdOf(options.repository);
+  const attempt = { attemptId: `${repositoryId}|${options.rev ?? 'HEAD'}|${startedAt}|${Math.random().toString(36).slice(2, 10)}`, repositoryId, rev: options.rev ?? 'HEAD', startedAt };
+  try {
+    const result = await ingestOnce(store, options);
+    await store.recordIngestion({ ...attempt, commit: result.snapshot.commit, finishedAt: store.now().toISOString(), status: result.status, snapshotId: result.snapshot.snapshotId, error: null, extracted: result.stats.extracted ?? 0, reused: result.stats.reused ?? 0 });
+    return result;
+  } catch (error) {
+    await store.recordIngestion({ ...attempt, commit: null, finishedAt: store.now().toISOString(), status: 'failed', snapshotId: null, error: String(error?.message ?? error).slice(0, 500), extracted: null, reused: null }).catch(() => {});
+    throw error;
+  }
+}
+
+async function ingestOnce(store, { dir, repository, rev = 'HEAD', ref = null, ingestedBy = 'job:knowledge-ingest' }) {
   const started = Date.now();
   const repositoryId = repositoryIdOf(repository);
   const { commit, committedAt, subject } = await resolveCommit(dir, rev);
   const snapshotId = snapshotIdOf(repositoryId, commit);
 
   const existing = await store.getSnapshot(snapshotId);
+  // Read with its version: if the snapshot was made by an older extractor, this ingestion replaces exactly that record.
+  const existingRecord = existing ? await store.getSnapshotRecord(snapshotId) : null;
   if (existing && existing.extractorVersion === EXTRACTOR_VERSION) {
     return { status: 'unchanged', snapshot: existing, stats: { files: existing.fileCount, units: existing.unitCount, extracted: 0, reused: existing.fileCount, ms: Date.now() - started } };
   }
@@ -78,11 +99,11 @@ export async function ingestRepository(store, { dir, repository, rev = 'HEAD', r
     ingestedAt: store.now().toISOString(),
     ingestedBy,
   };
-  await store.putSnapshot(snapshot, fileRows);
+  await store.putSnapshot(snapshot, fileRows, { replaces: existingRecord });
   return {
     status: 'ingested',
     snapshot,
-    stats: { files: fileRows.length, extracted: pending.length, reused: fileRows.length - pending.length, units: unitCount, extractedUnits, ms: Date.now() - started },
+    stats: { files: fileRows.length, extracted: pending.length, reused: fileRows.length - pending.length, units: unitCount, extractedUnits, replacedExtractor: existing?.extractorVersion ?? null, ms: Date.now() - started },
   };
 }
 

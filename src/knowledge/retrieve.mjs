@@ -15,9 +15,10 @@
  * `score` is retrieval relevance only, not confidence in truth.
  */
 import { BlobReader } from './git.mjs';
+import { coverageReport } from './coverage.mjs';
 
 export const CONTEXT_SCHEMA = 'boundry.context/1';
-export const RANKING = 'bm25(k1=1.2,b=0.75)/boundry.tokenize/1/boundry.authority/1';
+export const RANKING = 'bm25(k1=1.2,b=0.75)/boundry.tokenize/1/boundry.authority/1/boundry.process/1';
 
 const K1 = 1.2;
 const B = 0.75;
@@ -55,23 +56,62 @@ export function stem(w) {
 const BASIS = { implementation: 'implementation', test: 'test', documentation: 'documentation', manifest: 'manifest', example: 'example', configuration: 'configuration' };
 
 /** The weighted bag of words a unit is found by. Names count three times: they are what callers usually ask about. */
-function termsOf(u) {
+function termsOf(u, runs = []) {
   const facts = u.attributes?.facts ? Object.entries(u.attributes.facts).map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(' ') : typeof v === 'object' && v ? Object.keys(v).join(' ') : v ?? ''}`).join(' ') : '';
   const mentions = u.attributes?.mentions?.join(' ') ?? '';
   const name = u.kind === 'file' ? '' : u.name;
   // Facts and mentions count once per distinct word: a manifest's long dependency list must not drown its name.
-  return [...tokenize(name), ...tokenize(name), ...tokenize(name), ...tokenize(u.path), ...tokenize(u.signature), ...tokenize(u.summary), ...new Set(tokenize(facts)), ...new Set(tokenize(mentions))];
+  // A package script that runs a file is found by what that file says it does (boundry.process/1).
+  const ran = runs.map((r) => `${r.path} ${r.summary}`).join(' ');
+  return [...tokenize(name), ...tokenize(name), ...tokenize(name), ...tokenize(u.path), ...tokenize(u.signature), ...tokenize(u.summary), ...new Set(tokenize(facts)), ...new Set(tokenize(mentions)), ...new Set(tokenize(ran))];
 }
 
 /** Multipliers that keep a whole-file unit or a test from outranking the declaration it is about. Fixed and published. */
 const KIND_WEIGHT = { file: 0.55, test: 0.8, script: 0.9 };
 
+/**
+ * Process links (boundry.process/1): a package script whose command runs `node <file>` (also `tsx`, `bun`, `deno run`)
+ * is linked to that file's unit, resolved against the manifest's directory. Deterministic, from the snapshot alone.
+ */
+const RUNS = /(?:^|[\s;&|(])(?:node|tsx|bun|deno\s+run)(?:\s+--?[\w-]+(?:=\S+)?)*\s+(\.{0,2}\/?[\w@./-]+\.(?:mjs|cjs|js|ts|mts|cts))\b/g;
+function normalise(path) {
+  const out = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') out.pop(); else out.push(part);
+  }
+  return out.join('/');
+}
+export function scriptTargets(u, fileUnits) {
+  if (u.kind !== 'script') return [];
+  const command = u.signature.slice(u.signature.indexOf(': ') + 2);
+  const base = u.path.includes('/') ? u.path.slice(0, u.path.lastIndexOf('/')) : '';
+  const targets = [];
+  for (const m of command.matchAll(RUNS)) {
+    const path = normalise(base ? `${base}/${m[1]}` : m[1]);
+    const file = fileUnits.get(path);
+    if (file && !targets.some((t) => t.path === path)) targets.push({ path, summary: file.summary || '' });
+  }
+  return targets;
+}
+
 function buildIndex(units, files) {
+  const fileUnits = new Map(units.filter((u) => u.kind === 'file').map((u) => [u.path, u]));
+  const runsOf = new Map();
+  const runBy = new Map();
+  for (const u of units) {
+    const targets = scriptTargets(u, fileUnits);
+    if (!targets.length) continue;
+    runsOf.set(u, targets);
+    for (const t of targets) (runBy.get(t.path) ?? runBy.set(t.path, []).get(t.path)).push(u.name);
+  }
+  // A file with no finer unit is its own best unit: the whole-file discount applies only where declarations exist.
+  const declared = new Set(units.filter((u) => u.kind !== 'file').map((u) => u.path));
   const docs = units.map((u) => {
-    const terms = termsOf(u);
+    const terms = termsOf(u, runsOf.get(u));
     const tf = new Map();
     for (const t of terms) tf.set(t, (tf.get(t) ?? 0) + 1);
-    return { u, tf, len: terms.length, factsText: u.attributes?.facts ? JSON.stringify(u.attributes.facts) : '' };
+    return { u, tf, len: terms.length, factsText: u.attributes?.facts ? JSON.stringify(u.attributes.facts) : '', soleUnit: u.kind === 'file' && !declared.has(u.path) };
   });
   const df = new Map();
   for (const d of docs) for (const t of d.tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
@@ -103,7 +143,7 @@ function buildIndex(units, files) {
     if (verdicts.length) conflicts.set(d.u, verdicts);
     d.contradicted = verdicts.length > 0 && verdicts.every((v) => v.verdict === 'contradicts');
   }
-  return { docs, df, avgdl, n: docs.length, testsNaming, filesNaming, docsMentioning, symbols, files, codeFiles, manifestVersions, conflicts };
+  return { docs, df, avgdl, n: docs.length, testsNaming, filesNaming, docsMentioning, symbols, files, codeFiles, manifestVersions, conflicts, runsOf, runBy, fileUnits };
 }
 
 /**
@@ -165,9 +205,10 @@ function bm25(index, query) {
   for (const d of index.docs) {
     let s = 0;
     let weight = 1;
-    for (const id of known) if (d.u.kind !== 'file' && d.u.name === id) s += EXACT_NAME_BONUS;
+    let bonus = 0;
+    for (const id of known) if (d.u.kind !== 'file' && d.u.name === id) bonus += EXACT_NAME_BONUS;
     for (const id of exact) {
-      const related = d.u.name === id || index.filesNaming.get(id)?.has(d.u.path) || d.u.attributes?.mentions?.includes(id) || d.u.signature.includes(id) || d.factsText.includes(id);
+      const related = d.u.name === id || index.filesNaming.get(id)?.has(d.u.path) || d.u.attributes?.mentions?.includes(id) || d.u.signature.includes(id) || d.factsText.includes(id) || d.u.summary.includes(id);
       if (!related) weight *= UNRELATED_WEIGHT;
     }
     for (const t of q) {
@@ -179,7 +220,10 @@ function bm25(index, query) {
     }
     if (d.contradicted) weight *= CONTRADICTED_WEIGHT;
     if (versionQuestion && d.u.kind === 'package') weight *= VERSION_QUESTION_MANIFEST_WEIGHT;
-    if (s > 0) scored.push({ u: d.u, score: s * (KIND_WEIGHT[d.u.kind] ?? 1) * weight });
+    const kindWeight = d.soleUnit ? 1 : (KIND_WEIGHT[d.u.kind] ?? 1);
+    // `lexical` is the score without the exact-name bonus: the relevance cutoff is measured against it, so a symbol named
+    // exactly in the question does not push its own tests and documentation below the cut (boundry.process/1).
+    if (s + bonus > 0) scored.push({ u: d.u, score: (s + bonus) * kindWeight * weight, lexical: s * kindWeight * weight });
   }
   return { terms: q, hits: scored.sort((a, b) => b.score - a.score || (a.u.path < b.u.path ? -1 : a.u.path > b.u.path ? 1 : a.u.lineStart - b.u.lineStart)) };
 }
@@ -189,7 +233,8 @@ const STATIC_LIMITATIONS = [
   'Declarations are found by line patterns and extents by brace balance, not a parser: nested, computed or re-exported-by-wildcard symbols can be missed.',
   'testedBy and referencedBy mean a file names the identifier (bounded to its first 800 distinct identifiers), not that it calls it, exercises it or passes.',
   'snapshot.status "current" means the newest commit ingested for that repository and ref, not necessarily the repository\'s latest commit.',
-  'authority.released compares against ingested release artifacts only: "unknown" means no ingested artifact covers the path, not that it is unreleased. authority.tested is at most "named": no test results are recorded. authority.deployed is always "unknown".',
+  'authority.released compares against ingested release artifacts only: "unknown" means no ingested artifact covers the path, not that it is unreleased. authority.deployed is always "unknown": no deployment evidence is recorded.',
+  'authority.tested is "passed" or "failed" only from a recorded test run at the snapshot\'s own commit; results from other commits make it "stale". For a test, it is that test\'s own result; for anything else, the results of the test files that name it: naming is not proof that a test exercises it.',
 ];
 
 export class KnowledgeReader {
@@ -199,15 +244,23 @@ export class KnowledgeReader {
   #blobs = new Map();
   #readers = new Map();
   #artifactFiles = new Map();
+  #expected;
+  #testResults = new Map();
 
   /**
    * @param {import('./store.mjs').KnowledgeStore} store
    * @param {{ sourceDir?: (repositoryId: string) => string | null }} [options] where a git checkout of each repository is,
    *   for excerpts and source reads. Without one, answers carry locations but no excerpts, and say so.
    */
-  constructor(store, { sourceDir = () => null } = {}) {
+  constructor(store, { sourceDir = () => null, expected = async () => [] } = {}) {
     this.#store = store;
     this.#sourceDir = sourceDir;
+    this.#expected = expected;
+  }
+
+  /** Coverage, freshness and cross-repository conflicts (`boundry.coverage/1`, coverage.mjs). */
+  async coverage({ repository } = {}) {
+    return coverageReport(this, this.#store, { expected: await this.#expected(), sourceDir: this.#sourceDir, repository });
   }
 
   /** Every snapshot with its status: `current` for the newest commit of each (repository, ref), else `historical`. */
@@ -290,6 +343,7 @@ export class KnowledgeReader {
     for (const snapshot of snapshots) {
       const index = await this.#index(snapshot);
       index.releases = await this.#releases(snapshot.repositoryId);
+      index.testRuns = await this.#testEvidence(snapshot);
       const { hits } = bm25(index, question);
       for (const h of hits) if (!kinds || kinds.includes(h.u.kind)) pooled.push({ ...h, snapshot, index });
     }
@@ -310,10 +364,10 @@ export class KnowledgeReader {
     const perFile = new Map();
     let used = 0;
     let omitted = 0;
-    const top = pooled[0]?.score ?? 0;
+    const top = pooled.reduce((m, h) => Math.max(m, h.lexical), 0);
     for (const h of pooled) {
       if (chosen.length + omitted >= limit) break;
-      if (h.score < top * 0.15) break;
+      if (h.lexical < top * 0.15 && h.score < top * 0.15) continue;
       const fk = `${h.snapshot.snapshotId}\u0000${h.u.path}`;
       if ((perFile.get(fk) ?? 0) >= 3) continue;
       const finding = await this.#finding(h, maxExcerptLines);
@@ -371,15 +425,22 @@ export class KnowledgeReader {
       evidence.mentions = { implemented: idents.filter((m) => index.symbols.has(m)), notFoundInSnapshot: idents.filter((m) => !index.symbols.has(m)) };
     }
     if (u.attributes?.facts) evidence.facts = u.attributes.facts;
+    if (index.runsOf.get(u)?.length) evidence.runs = index.runsOf.get(u);
+    if (u.kind === 'file' && index.runBy.get(u.path)?.length) evidence.runBy = [...index.runBy.get(u.path)].sort();
+    // A declaration carries its file's stated purpose, so the support travels with whichever unit of the file is returned.
+    const fileUnit = u.kind !== 'file' ? index.fileUnits.get(u.path) : null;
+    if (fileUnit?.summary && fileUnit.summary !== u.summary) evidence.fileSummary = fileUnit.summary;
     const verdicts = index.conflicts.get(u) ?? [];
     if (verdicts.length) evidence.versionClaims = verdicts;
     const release = releaseOf(u, index.releases ?? []);
     if (release.package) evidence.release = release.package;
     const contradictions = verdicts.filter((v) => v.verdict === 'contradicts');
+    const tested = testedOf(u, evidence.testedBy ?? [], index.testRuns);
+    if (tested.evidence) evidence.tests = tested.evidence;
     const authority = {
       documented: u.role === 'documentation' ? 'claims' : (index.docsMentioning.get(u.name)?.length ? 'mentioned' : 'no'),
       implemented: u.role === 'documentation' || u.role === 'test' ? 'no' : 'yes',
-      tested: evidence.testedBy?.length ? 'named' : 'unknown',
+      tested: tested.status,
       released: release.status,
       deployed: 'unknown',
       ...(contradictions.length ? { contradictedBy: contradictions.map((v) => `${v.manifestPath} (${v.package} ${v.manifestVersion})`) } : {}),
@@ -426,6 +487,32 @@ export class KnowledgeReader {
     return out;
   }
 
+  /**
+   * Recorded test results for a snapshot: at its commit (`current`) and at other commits (`other`), newest run first.
+   * Each run's results are cached (a recorded run never changes).
+   */
+  async #testEvidence(snapshot) {
+    const runs = await this.#store.listTestRuns({ repositoryId: snapshot.repositoryId });
+    const view = (r) => ({ runId: r.runId, commit: r.commit, command: r.command, finishedAt: r.finishedAt, exitCode: r.exitCode, environment: r.environment });
+    const current = { byIdentity: new Map(), byFileName: new Map(), byFile: new Map(), runs: [] };
+    const other = { byFileName: new Map(), byFile: new Map(), runs: [] };
+    for (const run of runs) {
+      if (!this.#testResults.has(run.runId)) this.#testResults.set(run.runId, await this.#store.testResults(run.runId));
+      const target = run.commit === snapshot.commit ? current : other;
+      target.runs.push(view(run));
+      for (const r of this.#testResults.get(run.runId)) {
+        // Newest run first: the first result seen for an identity is the latest.
+        if (target === current) { const id = `${r.file}\u0000${r.line}\u0000${r.name}`; if (!current.byIdentity.has(id)) current.byIdentity.set(id, { status: r.status, runId: run.runId }); }
+        const fn = `${r.file}\u0000${r.name}`;
+        if (!target.byFileName.has(fn)) target.byFileName.set(fn, { status: r.status, runId: run.runId, commit: run.commit });
+        const counts = target.byFile.get(r.file) ?? target.byFile.set(r.file, { passed: 0, failed: 0, skipped: 0, todo: 0, runIds: new Set() }).get(r.file);
+        counts[r.status] += 1;
+        counts.runIds.add(run.runId);
+      }
+    }
+    return { current, other };
+  }
+
   /** Ends the git processes this reader started. */
   close() {
     for (const r of this.#readers.values()) r.close();
@@ -448,6 +535,40 @@ export class KnowledgeReader {
     const to = Math.min(lines.length, endLine ?? from + 199, from + 199);
     return { ...base, available: true, totalLines: lines.length, lineStart: from, lineEnd: to, text: lines.slice(from - 1, to).join('\n') };
   }
+}
+
+/**
+ * `authority.tested`, from recorded runs only:
+ * - a test unit: its own result at this commit (by file, line and name; then file and name): `passed`, `failed`, or
+ *   `executed` (skipped or todo); results only at other commits: `stale`; never run: `exists`;
+ * - any other unit: the test files that name it. At this commit, any failure: `failed`; otherwise any pass: `passed`;
+ *   only skipped/todo: `executed`. Results only at other commits: `stale`. Named but never run: `named`. Not named by
+ *   any test: `unknown`.
+ */
+function testedOf(u, namingFiles, runs) {
+  const viewRuns = (ids, list) => list.filter((r) => ids.has(r.runId));
+  if (u.kind === 'test') {
+    const own = runs?.current.byIdentity.get(`${u.path}\u0000${u.lineStart}\u0000${u.name}`) ?? runs?.current.byFileName.get(`${u.path}\u0000${u.name}`);
+    if (own) return { status: own.status === 'passed' ? 'passed' : own.status === 'failed' ? 'failed' : 'executed', evidence: { scope: 'own', result: own.status, runs: viewRuns(new Set([own.runId]), runs.current.runs) } };
+    const old = runs?.other.byFileName.get(`${u.path}\u0000${u.name}`);
+    if (old) return { status: 'stale', evidence: { scope: 'own', result: old.status, runs: viewRuns(new Set([old.runId]), runs.other.runs) } };
+    return { status: 'exists', evidence: null };
+  }
+  if (namingFiles.length === 0) return { status: 'unknown', evidence: null };
+  const tally = (byFile) => namingFiles.filter((f) => byFile?.has(f)).map((f) => ({ path: f, ...byFile.get(f) }));
+  const now = tally(runs?.current.byFile);
+  if (now.length) {
+    const sum = (k) => now.reduce((n, f) => n + f[k], 0);
+    const status = sum('failed') > 0 ? 'failed' : sum('passed') > 0 ? 'passed' : 'executed';
+    const ids = new Set(now.flatMap((f) => [...f.runIds]));
+    return { status, evidence: { scope: 'files-naming-it', files: now.map(({ runIds, ...f }) => f), runs: viewRuns(ids, runs.current.runs) } };
+  }
+  const before = tally(runs?.other.byFile);
+  if (before.length) {
+    const ids = new Set(before.flatMap((f) => [...f.runIds]));
+    return { status: 'stale', evidence: { scope: 'files-naming-it', files: before.map(({ runIds, ...f }) => f), runs: viewRuns(ids, runs.other.runs) } };
+  }
+  return { status: 'named', evidence: null };
 }
 
 const CODE_FILE = /\.(mjs|cjs|js|jsx|ts|tsx|mts|cts)$/;
@@ -514,12 +635,16 @@ export function renderContext(ctx) {
     out.push(`## [${i + 1}] ${f.kind} ${f.name} — ${where}`);
     out.push(`basis: ${f.basis}; snapshot: ${f.snapshot.status}${f.exported ? '; exported' : ''}`);
     const a = f.authority;
+    if (f.evidence.tests) out.push(`test evidence (${f.evidence.tests.scope}): ${f.evidence.tests.result ?? (f.evidence.tests.files ?? []).map((x) => `${x.path} passed ${x.passed}, failed ${x.failed}, skipped ${x.skipped}`).join('; ')}; runs: ${f.evidence.tests.runs.map((r) => `${r.command} at ${r.commit.slice(0, 12)} (${r.finishedAt})`).join('; ')}`);
     if (a) out.push(`authority: implemented ${a.implemented}; documented ${a.documented}; tested ${a.tested}; released ${typeof a.released === 'string' ? a.released : `${a.released.file} in ${a.released.artifact}`}; deployed ${a.deployed}${a.contradictedBy ? `; CONTRADICTED by ${a.contradictedBy.join(', ')}` : ''}`);
     if (f.evidence.release) out.push(`release: declares ${f.evidence.release.declaredVersion} (${f.evidence.release.declaredVersionPublished ? 'published' : 'not among ingested published versions'}); newest ingested ${f.evidence.release.newestIngested.artifactId}, published ${f.evidence.release.newestIngested.publishedAt ?? 'at an unknown time'}, ships: ${f.evidence.release.newestIngested.topLevel.join(', ')}`);
     if (f.summary) out.push(`summary: ${f.summary}`);
     if (f.evidence.facts) out.push(`facts: ${JSON.stringify(f.evidence.facts)}`);
     if (f.evidence.testedBy?.length) out.push(`named by tests: ${f.evidence.testedBy.join(', ')}`);
     if (f.evidence.referencedBy?.length) out.push(`referenced by: ${f.evidence.referencedBy.join(', ')}`);
+    if (f.evidence.runs?.length) out.push(`runs: ${f.evidence.runs.map((r) => `${r.path}${r.summary ? ` (${r.summary})` : ''}`).join('; ')}`);
+    if (f.evidence.runBy?.length) out.push(`run by package scripts: ${f.evidence.runBy.join(', ')}`);
+    if (f.evidence.fileSummary) out.push(`file: ${f.evidence.fileSummary}`);
     if (f.evidence.documentedIn?.length) out.push(`mentioned in docs: ${f.evidence.documentedIn.join('; ')}`);
     if (f.evidence.mentions?.notFoundInSnapshot?.length) out.push(`documented identifiers with no implementation found in this snapshot: ${f.evidence.mentions.notFoundInSnapshot.join(', ')}`);
     if (f.excerpt) out.push('```', f.excerpt.text, f.excerpt.truncated ? '… (truncated)' : '', '```');

@@ -5,6 +5,8 @@
  *   node scripts/knowledge.mjs ingest  --dir <git checkout> --repository <owner>/<name> [--rev HEAD] [--ref main]
  *   node scripts/knowledge.mjs sync    --config <sources.json>
  *   node scripts/knowledge.mjs artifact --package <name>@<version> --repository <owner>/<name> [--package-dir <dir>]
+ *   node scripts/knowledge.mjs test-run --dir <clean checkout> --repository <owner>/<name> [-- <node --test arguments>]
+ *   node scripts/knowledge.mjs coverage [--repository <owner>/<name>] [--config <sources.json>]
  *   node scripts/knowledge.mjs snapshots [--repository <owner>/<name>]
  *   node scripts/knowledge.mjs context "<question>" [--repository r] [--commit c] [--limit 8] [--json]
  *
@@ -21,7 +23,7 @@ import { parseArgs } from 'node:util';
 import { createFeltDB } from '@feltdb/core';
 
 import { prepare } from '../src/application.mjs';
-import { KnowledgeReader, KnowledgeStore, ingestArtifact, ingestRepository, renderContext, repositoryIdOf } from '../src/knowledge/index.mjs';
+import { KnowledgeReader, KnowledgeStore, ingestArtifact, ingestRepository, renderContext, repositoryIdOf, runAndRecordTests } from '../src/knowledge/index.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -53,7 +55,7 @@ const db = createFeltDB({ mode: 'local', namespace: 'boundry-intel', path: resol
 try {
   await prepare(db);
   const store = new KnowledgeStore(db);
-  const reader = new KnowledgeReader(store, { sourceDir: (id) => dirs.get(id) ?? null });
+  const reader = new KnowledgeReader(store, { sourceDir: (id) => dirs.get(id) ?? null, expected: async () => sources.repositories.map((r) => repositoryIdOf(r)) });
   const print = (o) => process.stdout.write(`${typeof o === 'string' ? o : JSON.stringify(o, null, 2)}\n`);
 
   if (command === 'ingest') {
@@ -72,6 +74,13 @@ try {
     const [owner, name] = values.repository.split('/');
     const r = await ingestArtifact(store, { packageName: values.package.slice(0, at), version: values.package.slice(at + 1), repository: { owner, name }, packageDir: values['package-dir'] });
     print({ status: r.status, artifactId: r.artifact.artifactId, publishedAt: r.artifact.publishedAt, files: r.artifact.fileCount, packageDir: r.artifact.packageDir });
+  } else if (command === 'test-run') {
+    if (!values.dir || !values.repository) throw new Error('test-run needs --dir <clean checkout> and --repository <owner>/<name>');
+    const [owner, name] = values.repository.split('/');
+    const { run, results } = await runAndRecordTests(store, { dir: resolve(values.dir), repository: { owner, name }, args: rest });
+    print({ runId: run.runId, commit: run.commit, command: run.command, exitCode: run.exitCode, counts: run.counts, droppedResults: run.droppedResults, results: results.length });
+  } else if (command === 'coverage') {
+    print(await reader.coverage({ repository: values.repository }));
   } else if (command === 'snapshots') {
     print({
       snapshots: (await reader.snapshots({ repository: values.repository })).map(({ snapshotId, status, committedAt, fileCount, unitCount, ingestedAt }) => ({ snapshotId, status, committedAt, fileCount, unitCount, ingestedAt })),
@@ -83,7 +92,7 @@ try {
     const ctx = await reader.context({ question, repository: values.repository, commit: values.commit, limit: Number(values.limit) });
     print(values.json ? ctx : renderContext(ctx));
   } else {
-    print('usage: knowledge <ingest|sync|artifact|snapshots|context> … (see the header of scripts/knowledge.mjs)');
+    print('usage: knowledge <ingest|sync|artifact|test-run|coverage|snapshots|context> … (see the header of scripts/knowledge.mjs)');
     process.exitCode = 64;
   }
 } finally {

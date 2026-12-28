@@ -302,6 +302,77 @@
       ]
     },
     {
+      "name": "knowledge_ingestions",
+      "fields": [
+        {
+          "name": "attemptId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "commit",
+          "type": "string",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "extracted",
+          "type": "integer",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "finishedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "repositoryId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "reused",
+          "type": "integer",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "rev",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "snapshotId",
+          "type": "string",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "startedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
       "name": "knowledge_snapshots",
       "fields": [
         {
@@ -379,6 +450,136 @@
         {
           "name": "unitCount",
           "type": "integer",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "name": "knowledge_test_results",
+      "fields": [
+        {
+          "name": "durationMs",
+          "type": "number",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "line",
+          "type": "integer",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "nesting",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "runId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "name": "knowledge_test_runs",
+      "fields": [
+        {
+          "name": "command",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "commit",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "counts",
+          "type": "json",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "droppedResults",
+          "type": "integer",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "environment",
+          "type": "json",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "exitCode",
+          "type": "integer",
+          "required": false,
+          "nullable": true
+        },
+        {
+          "name": "finishedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "recordedAt",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "recordedBy",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "reporter",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "repositoryId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "runId",
+          "type": "string",
+          "required": true,
+          "nullable": false
+        },
+        {
+          "name": "startedAt",
+          "type": "string",
           "required": true,
           "nullable": false
         }
@@ -758,6 +959,15 @@
       "sparse": false
     },
     {
+      "name": "ingestions_by_repository",
+      "collection": "knowledge_ingestions",
+      "fields": [
+        "repositoryId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
       "name": "knowledge_snapshots_snapshotId_unique",
       "collection": "knowledge_snapshots",
       "fields": [
@@ -778,6 +988,42 @@
     {
       "name": "snapshots_by_repository",
       "collection": "knowledge_snapshots",
+      "fields": [
+        "repositoryId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "test_results_by_run",
+      "collection": "knowledge_test_results",
+      "fields": [
+        "runId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "knowledge_test_runs_runId_unique",
+      "collection": "knowledge_test_runs",
+      "fields": [
+        "runId"
+      ],
+      "unique": true,
+      "sparse": false
+    },
+    {
+      "name": "test_runs_by_id",
+      "collection": "knowledge_test_runs",
+      "fields": [
+        "runId"
+      ],
+      "unique": false,
+      "sparse": false
+    },
+    {
+      "name": "test_runs_by_repository",
+      "collection": "knowledge_test_runs",
       "fields": [
         "repositoryId"
       ],
@@ -919,6 +1165,21 @@
     {
       "name": "knowledge_artifact_files-service-only",
       "resource": "knowledge_artifact_files",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_test_runs-service-only",
+      "resource": "knowledge_test_runs",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_test_results-service-only",
+      "resource": "knowledge_test_results",
+      "capabilities": []
+    },
+    {
+      "name": "knowledge_ingestions-service-only",
+      "resource": "knowledge_ingestions",
       "capabilities": []
     }
   ]

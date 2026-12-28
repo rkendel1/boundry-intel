@@ -375,7 +375,7 @@ test('models and agents reach knowledge through the same AppPort capabilities an
       assert.ok(appport.body.output.findings.some((f) => f.name === 'openStore' && f.location.commit === repo.v2));
 
       const tools = (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })).body.result.tools;
-      for (const name of ['intel_knowledge_context', 'intel_knowledge_snapshots', 'intel_knowledge_source']) {
+      for (const name of ['intel_knowledge_context', 'intel_knowledge_snapshots', 'intel_knowledge_source', 'intel_knowledge_coverage']) {
         const tool = tools.find((t) => t.name === name);
         assert.ok(tool, name);
         assert.equal(tool._appport?.effect ?? 'observation', 'observation', 'knowledge tools only observe');

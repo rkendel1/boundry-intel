@@ -13,7 +13,7 @@
  * commits by (path, blob, extractor version).
  */
 
-export const EXTRACTOR_VERSION = 'boundry.extract/2';
+export const EXTRACTOR_VERSION = 'boundry.extract/3';
 
 /** A semantic version as written in prose or manifests (no range operators). */
 const SEMVER = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g;
@@ -95,6 +95,29 @@ function extentOf(lines, start) {
     if (!opened && /;\s*$/.test(line)) return i;
   }
   return Math.min(lines.length - 1, start + (opened ? MAX_SPAN - 1 : 0));
+}
+
+/**
+ * The leading comment of a file, before any code: consecutive `//` lines or one block comment, after a shebang and
+ * blank lines. Scripts state their purpose there ("Publish … to npm"), not in a doc comment above a declaration.
+ * Returns the comment's text, whitespace-collapsed and clipped; '' when the file starts with code.
+ */
+export function leadingComment(lines) {
+  let i = 0;
+  if (lines[0]?.startsWith('#!')) i = 1;
+  while (i < lines.length && lines[i].trim() === '') i += 1;
+  const out = [];
+  if (/^\s*\/\//.test(lines[i] ?? '')) {
+    while (i < lines.length && /^\s*\/\//.test(lines[i])) out.push(lines[i++].replace(/^\s*\/\/+\s?/, ''));
+  } else if (/^\s*\/\*/.test(lines[i] ?? '')) {
+    for (; i < lines.length; i += 1) {
+      out.push(lines[i].replace(/^\s*\/\*\*?/, '').replace(/\*\/.*$/, '').replace(/^\s*\*\s?/, ''));
+      if (/\*\//.test(lines[i])) break;
+    }
+  }
+  // A license banner is not a purpose.
+  const text = out.join(' ').replace(/\s+/g, ' ').trim();
+  return /^(copyright|\(c\)|spdx-license|license)/i.test(text) ? '' : clip(text, MAX_SUMMARY);
 }
 
 /** The first line of the doc comment immediately above line `i`, if any. */
@@ -273,7 +296,7 @@ export function extractFile(path, text) {
   let facts = null;
   if (CODE.test(path)) {
     units = extractCode(path, lines, role);
-    summary = docCommentAbove(['', ...lines], lines.findIndex((l) => l.trim() && !/^\s*(\/\*\*|\*|\/\/|\*\/)/.test(l)) + 1) || '';
+    summary = leadingComment(lines) || docCommentAbove(['', ...lines], lines.findIndex((l) => l.trim() && !/^\s*(\/\*\*|\*|\/\/|\*\/)/.test(l)) + 1) || '';
   } else if (DOC.test(path)) {
     units = extractMarkdown(lines);
     summary = units[0]?.summary ?? '';
