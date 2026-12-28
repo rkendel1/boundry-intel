@@ -115,6 +115,17 @@ chmod 600 /opt/boundry-intel/env
 
 ## 5. Deploy (host)
 
+From your machine, with the host in `HETZNER_HOST` or as `HOST=root@<host-ip>` in `deploy/hetzner/deploy.env`
+(git-ignored):
+
+```bash
+npm run deploy:hetzner -- --check   # read-only: what the host has
+npm run deploy:hetzner              # ships the committed HEAD and runs the host script below (without knowledge
+                                    # while the host has no sources file)
+```
+
+The same by hand:
+
 From a checkout of `main` on your machine:
 
 ```bash

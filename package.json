@@ -28,7 +28,8 @@
     "contract": "node scripts/contract.mjs",
     "intel": "node scripts/intel.mjs",
     "knowledge": "node scripts/knowledge.mjs",
-    "bench": "node bench/run.mjs"
+    "bench": "node bench/run.mjs",
+    "deploy:hetzner": "sh deploy/hetzner/deploy.sh"
   },
   "dependencies": {
     "@appport/authorization": "1.1.1",

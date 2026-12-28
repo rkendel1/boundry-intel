@@ -4,6 +4,8 @@
 #
 #   sudo deploy/hetzner/deploy-knowledge.sh
 #
+# KNOWLEDGE=auto (npm run deploy:hetzner) deploys without the knowledge mounts while there is no sources file.
+#
 # Order, and why:
 #   1. build the new image beside the running one (boundry-intel:next); nothing changes yet;
 #   2. take a verified backup with the CURRENT image (scripts/backup.sh): the store is evolved to contract version 4 on
@@ -27,15 +29,21 @@ say() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
 [ "${REQUIRE_ROOT:-1}" = 0 ] || [ "$(id -u)" = 0 ] || { say "run as root"; exit 1; }
 [ -f Dockerfile ] && [ -f scripts/backup.sh ] || { say "run from the uploaded build context ($BASE/src-build)"; exit 1; }
 [ -f "$BASE/env" ] || { say "$BASE/env is missing (the service's environment file)"; exit 1; }
-[ -f "$SOURCES" ] || { say "$SOURCES is missing: copy deploy/hetzner/knowledge-sources.example.json there and list the repositories"; exit 1; }
-mkdir -p "$BASE/mirrors"
+knowledge=yes
+if [ ! -f "$SOURCES" ]; then
+  [ "${KNOWLEDGE:-required}" = auto ] || { say "$SOURCES is missing: copy deploy/hetzner/knowledge-sources.example.json there and list the repositories"; exit 1; }
+  knowledge=no
+  say "no $SOURCES: deploying without Boundry knowledge"
+fi
+[ "$knowledge" = no ] || mkdir -p "$BASE/mirrors"
 grep -q '^BOUNDRY_INTEL_READER_TOKEN=' "$BASE/env" || say "warning: no BOUNDRY_INTEL_READER_TOKEN in $BASE/env; agents would need the operator token (see the runbook)"
 
 say "1/4 building boundry-intel:next"
 docker build -q -t boundry-intel:next . >/dev/null
 
 if docker inspect "$CONTAINER" >/dev/null 2>&1; then
-  current=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER")
+  # The image ID, not the name it was started with: that name is boundry-intel:next, which the build above has moved.
+  current=$(docker inspect -f '{{.Image}}' "$CONTAINER")
   say "2/4 verified backup with the current image ($current)"
   IMAGE="$current" CONTAINER="$CONTAINER" VOLUME="$VOLUME" READY_URL="$READY_URL" sh scripts/backup.sh "${BACKUP_DIR:-/var/backups/boundry-intel}" >/dev/null
   docker tag "$current" boundry-intel:previous
@@ -44,12 +52,13 @@ else
 fi
 
 run() {
-  docker run -d --name "$CONTAINER" --restart unless-stopped --env-file "$BASE/env" \
-    -e BOUNDRY_INTEL_KNOWLEDGE_SOURCES=/etc/boundry-intel/knowledge-sources.json \
-    -v "$VOLUME":/data \
+  image=$1
+  set --
+  [ "$knowledge" = no ] || set -- -e BOUNDRY_INTEL_KNOWLEDGE_SOURCES=/etc/boundry-intel/knowledge-sources.json \
     -v "$BASE/mirrors":/mirrors:ro \
-    -v "$SOURCES":/etc/boundry-intel/knowledge-sources.json:ro \
-    -p "127.0.0.1:$PORT:8080" "$1" >/dev/null
+    -v "$SOURCES":/etc/boundry-intel/knowledge-sources.json:ro
+  docker run -d --name "$CONTAINER" --restart unless-stopped --env-file "$BASE/env" -v "$VOLUME":/data "$@" \
+    -p "127.0.0.1:$PORT:8080" "$image" >/dev/null
 }
 wait_ready() {
   i=0
@@ -68,13 +77,14 @@ say "4/4 waiting for $READY_URL"
 if wait_ready; then
   docker tag boundry-intel:next boundry-intel:local
   say "ready: $(curl -fsS -m 5 "$READY_URL")"
-  say "next: sync knowledge (deploy/hetzner/sync-knowledge.sh), add the Caddy site, verify (runbook steps 6-9)"
+  [ "$knowledge" = no ] || say "next: sync knowledge (deploy/hetzner/sync-knowledge.sh), add the Caddy site, verify (runbook steps 6-9)"
 else
   say "NOT READY: rolling back to boundry-intel:previous"
   docker logs --tail 50 "$CONTAINER" >&2 || true
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   if docker image inspect boundry-intel:previous >/dev/null 2>&1; then
-    docker run -d --name "$CONTAINER" --restart unless-stopped --env-file "$BASE/env" -v "$VOLUME":/data -p "127.0.0.1:$PORT:8080" boundry-intel:previous >/dev/null
+    # With the knowledge mounts: the previous image may be a knowledge one, and an older image ignores them.
+    run boundry-intel:previous
     wait_ready && say "rolled back; the previous image is serving" || say "ROLLBACK NOT READY: restore from the backup (runbook, Rollback)"
   fi
   exit 1

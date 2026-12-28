@@ -14,6 +14,10 @@ import { fileURLToPath } from 'node:url';
 const args = process.argv.slice(2);
 const statePath = process.env.FAKE_DOCKER_STATE;
 const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : { containers: {}, images: [] };
+// Names move between images, IDs do not: state.ids maps a name to its image's ID (a name that was never built is its own ID).
+state.ids ??= {};
+const idOf = (ref) => state.ids[ref] ?? ref;
+const known = (ref) => state.images.includes(ref) || Object.values(state.ids).includes(ref);
 const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
 appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify(args)}\n`);
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -28,11 +32,12 @@ if (cmd === 'inspect') {
   if (!c) process.exit(1);
   if (fmt === '{{.State.Running}}') console.log(c.running ? 'true' : 'false');
   else if (fmt === '{{.Config.Image}}') console.log(c.image);
+  else if (fmt === '{{.Image}}') console.log(c.imageId ?? idOf(c.image));
   process.exit(0);
 }
 if (cmd === 'image' && rest[0] === 'inspect') process.exit(state.images.includes(rest[1]) ? 0 : 1);
-if (cmd === 'build') { state.images.push(rest[rest.indexOf('-t') + 1]); save(); console.log('sha256:fake'); process.exit(0); }
-if (cmd === 'tag') { if (!state.images.includes(rest[0])) fail(`no image ${rest[0]}`); state.images.push(rest[1]); save(); process.exit(0); }
+if (cmd === 'build') { const t = rest[rest.indexOf('-t') + 1]; state.images.push(t); state.ids[t] = `sha256:build${state.images.length}`; save(); console.log('sha256:fake'); process.exit(0); }
+if (cmd === 'tag') { if (!known(rest[0])) fail(`no image ${rest[0]}`); state.images.push(rest[1]); state.ids[rest[1]] = idOf(rest[0]); save(); process.exit(0); }
 if (cmd === 'rm') { delete state.containers[rest[rest.length - 1]]; save(); process.exit(0); }
 if (cmd === 'stop') { state.containers[rest[rest.length - 1]].running = false; save(); process.exit(0); }
 if (cmd === 'start') { state.containers[rest[0]].running = true; save(); process.exit(0); }
@@ -48,8 +53,8 @@ if (cmd === 'run') {
   const env = {};
   rest.forEach((a, i) => { if (rest[i - 1] === '-e') { const k = a.slice(0, a.indexOf('=')); env[k] = a.slice(a.indexOf('=') + 1); } });
   const image = rest[rest.length - 1];
-  if (!state.images.includes(image)) fail(`no image ${image}`);
-  state.containers[name] = { image, running: true, env, volumes: rest.filter((_, i) => rest[i - 1] === '-v'), ports: rest.filter((_, i) => rest[i - 1] === '-p'), envFile: rest[rest.indexOf('--env-file') + 1] };
+  if (!known(image)) fail(`no image ${image}`);
+  state.containers[name] = { image, imageId: idOf(image), running: true, env, volumes: rest.filter((_, i) => rest[i - 1] === '-v'), ports: rest.filter((_, i) => rest[i - 1] === '-p'), envFile: rest[rest.indexOf('--env-file') + 1] };
   save();
   console.log('fakecontainerid');
   process.exit(0);

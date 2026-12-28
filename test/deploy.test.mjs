@@ -98,6 +98,43 @@ test('deploy: builds beside the running image, backs up with the current image, 
   }
 });
 
+test('deploy: a second deploy keeps the image that was running as :previous, not the one just built', async () => {
+  const sb = sandbox();
+  const ready = await readiness(sb);
+  try {
+    prerequisites(sb, ready.port);
+    const deploy = () => sh(join(ROOT, 'deploy/hetzner/deploy-knowledge.sh'), { cwd: ROOT, env: env(sb, { BASE: sb.base, PORT: String(ready.port), BACKUP_DIR: join(sb.dir, 'backups'), READY_ATTEMPTS: '5' }) });
+    const first = await deploy();
+    assert.equal(first.status, 0, first.stderr);
+    const running = JSON.parse(readFileSync(sb.state, 'utf8')).containers['boundry-intel'].imageId;
+    const second = await deploy();
+    assert.equal(second.status, 0, second.stderr);
+    const st = JSON.parse(readFileSync(sb.state, 'utf8'));
+    assert.equal(st.ids['boundry-intel:previous'], running);
+    assert.notEqual(st.containers['boundry-intel'].imageId, running);
+  } finally {
+    await ready.close();
+    sb.close();
+  }
+});
+
+test('deploy: with KNOWLEDGE=auto and no sources file, deploys without the knowledge mounts', async () => {
+  const sb = sandbox();
+  const ready = await readiness(sb);
+  try {
+    prerequisites(sb, ready.port);
+    rmSync(join(sb.base, 'knowledge-sources.json'));
+    const r = await sh(join(ROOT, 'deploy/hetzner/deploy-knowledge.sh'), { cwd: ROOT, env: env(sb, { KNOWLEDGE: 'auto', BASE: sb.base, PORT: String(ready.port), BACKUP_DIR: join(sb.dir, 'backups'), READY_ATTEMPTS: '5' }) });
+    assert.equal(r.status, 0, r.stderr);
+    const c = JSON.parse(readFileSync(sb.state, 'utf8')).containers['boundry-intel'];
+    assert.deepEqual(c.volumes, ['boundry_intel_data:/data']);
+    assert.deepEqual(c.env, {});
+  } finally {
+    await ready.close();
+    sb.close();
+  }
+});
+
 test('deploy: when the new image never becomes ready, the previous image is put back and the deploy fails', async () => {
   const sb = sandbox();
   const ready = await readiness(sb, (image) => image !== 'boundry-intel:next');
@@ -109,6 +146,7 @@ test('deploy: when the new image never becomes ready, the previous image is put 
     assert.match(r.stderr, /rolled back; the previous image is serving/);
     const c = JSON.parse(readFileSync(sb.state, 'utf8')).containers['boundry-intel'];
     assert.equal(c.image, 'boundry-intel:previous');
+    assert.ok(c.volumes.includes(`${sb.base}/mirrors:/mirrors:ro`), 'the rollback keeps the knowledge mounts');
     assert.ok(c.running);
   } finally {
     await ready.close();

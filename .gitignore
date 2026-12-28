@@ -3,6 +3,7 @@ node_modules/
 *.tgz
 .env.local
 .env
+deploy/hetzner/deploy.env
 .feltdb/
 .knowledge/
 bench/runs/*.tmp

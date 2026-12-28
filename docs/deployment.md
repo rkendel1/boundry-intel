@@ -224,7 +224,8 @@ the container root filesystem exits 78 before a port is bound.
 `/opt/boundry-intel/src-build`. Caddy site in `/etc/caddy/Caddyfile`.
 
 ```bash
-# redeploy from this repo
+# redeploy from this repo: npm run deploy:hetzner (deploy/hetzner/deploy.sh). The commands below predate it and
+# leave the knowledge mounts off.
 tar czf - package.json package-lock.json Dockerfile .dockerignore src schema scripts | ssh root@<host> 'rm -rf /opt/boundry-intel/src-build && mkdir -p /opt/boundry-intel/src-build && tar xzf - -C /opt/boundry-intel/src-build'
 ssh root@<host> 'cd /opt/boundry-intel/src-build && docker build -q -t boundry-intel:local . && docker rm -f boundry-intel; docker run -d --name boundry-intel --restart unless-stopped --env-file /opt/boundry-intel/env -v boundry_intel_data:/data -p 127.0.0.1:21010:8080 boundry-intel:local'
 ```
