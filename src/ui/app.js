@@ -19,7 +19,7 @@ class SignedOut extends Error {}
 async function api(path, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null)).toString();
   const res = await fetch(`/v1/ops/${path}${query ? `?${query}` : ''}`, { headers: { authorization: `Bearer ${session.token}`, 'boundry-operator': session.name } });
-  if (res.status === 401 || res.status === 403) throw new SignedOut('Sign in again.');
+  if (res.status === 401 || (res.status === 403 && path !== 'settings')) throw new SignedOut('Sign in again.');
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.message ?? `The service answered ${res.status}.`);
   return body;
@@ -169,7 +169,7 @@ views.overview = async () => {
     h('div', { class: 'tiles' },
       freshness(o.recovery, o.recoveryMaxHours),
       databases(o.datastores),
-      bar('Settings held by Resolver', [['settings', o.stores.reduce((n, s) => n + s.values, 0), 'ok'], ['secrets', o.stores.reduce((n, s) => n + s.secrets, 0), 'warn'], ['other', o.stores.reduce((n, s) => n + (s.others ?? 0), 0), 'none']], '#/records?kind=config-store', o.stores.length ? 'Connected, and holds nothing yet.' : 'Nothing collected.'),
+      bar('Settings held by Resolver', [['settings', o.stores.reduce((n, s) => n + s.values, 0), 'ok'], ['secrets', o.stores.reduce((n, s) => n + s.secrets, 0), 'warn'], ['other', o.stores.reduce((n, s) => n + (s.others ?? 0), 0), 'none']], '#/settings', o.stores.length ? 'Connected, and holds nothing yet.' : 'Nothing collected.'),
       bar('Hosted apps', [['running', o.apps.filter((a) => a.state === 'running').length, 'ok'], ['stopped', o.apps.filter((a) => a.state === 'stopped').length, 'none']], '#/records?kind=hosted-app'),
       bar('Containers', [['running', c.running ?? 0, 'ok'], ['unhealthy', c.unhealthy ?? 0, 'bad'], ['stopped', c.stopped ?? 0, 'warn']], '#/hosts'),
       bar('Web routes', [['healthy', r.healthy ?? 0, 'ok'], ['down', r.down ?? 0, 'bad'], ['only a port checked', r.portOnly ?? 0, 'none']], '#/routes'),
@@ -396,8 +396,56 @@ views.record = async (id) => {
   ];
 };
 
+views.settings = async (service) => {
+  if (!service) {
+    const { services } = await api('settings');
+    return [
+      h('h1', {}, 'Settings'),
+      h('p', { class: 'dim' }, 'Held by Resolver, one list per service.'),
+      h('div', { class: 'tiles' }, services.map((s) => h('a', { class: 'tile', href: `#/settings/${s}` }, h('h3', {}, s)))),
+    ];
+  }
+  const { variables } = await api('settings', { service });
+  return [
+    h('h1', {}, service),
+    h('p', {}, h('a', { href: '#/settings' }, 'All services')),
+    h('p', { class: 'notice' }, 'Saving changes what Resolver holds. The running service keeps its old value until the change is applied to it, which this page does not do yet.'),
+    table(['Variable', 'Current value', 'Change to'], variables.map((v) => {
+      const current = v.kind === 'secret' ? h('span', { class: 'dim' }, 'secret, never shown') : v.value !== undefined ? h('span', { class: 'mono' }, v.value) : h('span', { class: 'dim' }, 'hidden');
+      // Only a value that was being shown is replaced on screen; what was hidden stays hidden.
+      const saved = (value) => { if (v.value !== undefined) current.textContent = value; };
+      return [h('code', {}, v.name), current, v.editable ? editor(service, v, saved) : h('span', { class: 'dim' }, 'not edited here')];
+    }), 'This service has no variables.'),
+  ];
+};
+
+function editor(service, v, saved) {
+  const input = h('input', { type: v.kind === 'secret' ? 'password' : 'text', 'aria-label': `New value for ${v.name}`, autocomplete: 'new-password', required: true });
+  const said = h('span', { class: 'dim', role: 'status' });
+  return h('form', {
+    class: 'edit',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (!confirm(`Replace ${v.name} for ${service}?`)) return;
+      said.textContent = 'Saving…';
+      try {
+        const res = await fetch('/v1/ops/settings', { method: 'POST', headers: { authorization: `Bearer ${session.token}`, 'boundry-operator': session.name, 'content-type': 'application/json' }, body: JSON.stringify({ service, name: v.name, value: input.value, revision: v.revision }) });
+        const body = await res.json().catch(() => ({}));
+        if (res.status === 401) return signIn('Sign in again.');
+        if (!res.ok) { said.textContent = body.message ?? `The service answered ${res.status}.`; return; }
+        v.revision = body.revision;
+        saved(input.value);
+        input.value = '';
+        said.textContent = 'Saved. Not applied to the running service yet.';
+      } catch (error) {
+        said.textContent = `Could not save: ${error.message}`;
+      }
+    },
+  }, input, h('button', { type: 'submit' }, 'Save'), said);
+}
+
 /* ---------------------------------------------------------------- shell */
-const NAV = [['overview', 'Needs you'], ['hosts', 'Services'], ['routes', 'Routes'], ['deployments', 'Deployments'], ['details', 'Details']];
+const NAV = [['overview', 'Needs you'], ['hosts', 'Services'], ['routes', 'Routes'], ['deployments', 'Deployments'], ['settings', 'Settings'], ['details', 'Details']];
 
 function signIn(message) {
   sessionStorage.clear();

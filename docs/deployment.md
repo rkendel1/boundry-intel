@@ -316,3 +316,13 @@ The deployment at `https://knowledge.boundry.company` (same container, a read-on
 **Not verified:** none of this has been run on the live host. The read surface itself is still unverified there (§11).
 Mirrors of private repositories make the units of those repositories as private as the repositories: serve them only
 behind the existing read credential.
+
+## Managing settings
+
+The operations view's **Settings** page replaces values that Resolver holds for each service. It appears only when the
+service has `RESOLVER_URL` and `RESOLVER_API_KEY`; `deploy/hetzner/connect-resolver.sh`, run once on the host, creates
+that key (`read` and `write` on `ref://prod/*`, never `reveal`). Only a password session can use the page: the reader
+and operator tokens cannot. Secrets are never shown, values are never stored or logged by the registry, and each change
+logs who made it and which variable. Anyone who learns the password can overwrite every setting.
+
+Saving does not change a running service. That needs the change applied to its env file and the service restarted.

@@ -13,6 +13,7 @@
  * Readiness is re-checked on every `/ready` request rather than cached, so a process whose authority goes away stops
  * reporting itself ready without needing to be restarted.
  */
+import { settingsFromEnv } from './settings.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
@@ -156,6 +157,7 @@ export async function main() {
     application,
     operations: new OperationsView({ db, publishers }),
     runs: new CollectionRuns(db),
+    settings: await settingsFromEnv(process.env),
     monitor,
     log,
     onShutdown: async () => {
