@@ -147,7 +147,8 @@
                     "host",
                     "edge",
                     "feltdb",
-                    "appboundry"
+                    "appboundry",
+                    "resolver"
                   ]
                 },
                 "locator": {
@@ -1004,6 +1005,9 @@
         },
         {
           "$ref": "#/$defs/recovery"
+        },
+        {
+          "$ref": "#/$defs/configStore"
         },
         {
           "$ref": "#/$defs/datastore"
@@ -1878,6 +1882,56 @@
         "host",
         "name",
         "state"
+      ],
+      "additionalProperties": false
+    },
+    "id-configStore": {
+      "type": "string",
+      "pattern": "^config-store:[a-z][a-z0-9-]{1,63}/[a-z][a-z0-9-]{1,63}$"
+    },
+    "configStore": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "config-store"
+        },
+        "id": {
+          "$ref": "#/$defs/id-configStore"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "host": {
+          "$ref": "#/$defs/id-host"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$"
+        },
+        "values": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "secrets": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "others": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "host",
+        "name",
+        "values",
+        "secrets"
       ],
       "additionalProperties": false
     }

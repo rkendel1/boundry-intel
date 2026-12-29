@@ -46,7 +46,7 @@ export const FINDINGS = Object.freeze({
 /** How old each stage may be when it is looked at: the backup and its copy are hourly, the drill weekly. */
 export const RECOVERY_MAX_HOURS = Object.freeze({ 'local-backup': 3, 'off-host-copy': 36, 'restore-drill': 192 });
 /** How long a source may be silent before its records are not known to be current: the deployed schedules plus slack. */
-export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, feltdb: 8, appboundry: 8, 'boundry-ci': 8, github: 30 });
+export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, feltdb: 8, appboundry: 8, resolver: 8, 'boundry-ci': 8, github: 30 });
 /** Systems whose facts the registry is meant to hold. One with no record is a gap, not an empty answer. */
 export const EXPECTED_SYSTEMS = Object.freeze([
   ['github', 'Repositories, releases, CI results'],
@@ -143,6 +143,7 @@ export class OperationsView {
       },
       recoveryMaxHours: RECOVERY_MAX_HOURS,
       datastores: m.items.filter((i) => i.kind === 'datastore' && i.currency !== 'not-seen').map((i) => ({ id: i.id, ...i.facts })),
+      stores: m.items.filter((i) => i.kind === 'config-store' && i.currency !== 'not-seen').map((i) => ({ id: i.id, ...i.facts })),
       apps: m.items.filter((i) => i.kind === 'hosted-app' && i.currency !== 'not-seen').map((i) => ({ id: i.id, ...i.facts })),
       exceptions: Object.entries(count(attention, (a) => a.code)).map(([code, n]) => ({ code, count: n, label: FINDINGS[code].label, category: FINDINGS[code].category })).sort((a, b) => b.count - a.count),
       // Nothing performs a functional operation yet, so nothing can be listed as verified healthy.
@@ -512,6 +513,7 @@ function factsOf(d) {
     case 'build': return { ledger: d.ledger, releaseId: d.releaseId, commit: d.commit, artifacts: d.artifacts.length };
     case 'deployment': return { ledger: d.ledger, releaseId: d.releaseId, service: d.target.service, outcome: d.outcome, startedAt: d.startedAt, finishedAt: d.finishedAt, restoredReleaseId: d.restoredReleaseId };
     case 'datastore': return { name: d.name, ready: d.ready, bytes: d.bytes, auditBytes: d.auditBytes };
+    case 'config-store': return { name: d.name, values: d.values, secrets: d.secrets, others: d.others };
     case 'hosted-app': return { name: d.name, state: d.state };
     case 'recovery': return { stage: d.name, outcome: d.outcome, performedAt: d.performedAt, stamp: d.stamp, bytes: d.bytes, seconds: d.seconds, items: d.items, failed: d.failed, verified: d.verified, booted: d.booted, files: d.files, copy: d.copy, secretsIncluded: d.secretsIncluded };
     case 'host': return { os: d.os, kernel: d.kernel, arch: d.arch, cpus: d.cpus, memoryBytes: d.memoryBytes };
