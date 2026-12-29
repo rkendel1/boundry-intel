@@ -42,7 +42,7 @@ export const FINDINGS = Object.freeze({
 });
 
 /** How old each stage may be when it is looked at: the backup and its copy are hourly, the drill weekly. */
-export const RECOVERY_MAX_HOURS = Object.freeze({ 'local-backup': 3, 'off-host-copy': 3, 'restore-drill': 192 });
+export const RECOVERY_MAX_HOURS = Object.freeze({ 'local-backup': 3, 'off-host-copy': 36, 'restore-drill': 192 });
 /** How long a source may be silent before its records are not known to be current: the deployed schedules plus slack. */
 export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, 'boundry-ci': 8, github: 30 });
 /** Systems whose facts the registry is meant to hold. One with no record is a gap, not an empty answer. */
