@@ -38,6 +38,7 @@
  * | POST   | `/v1/collections`               | publisher    |
  * | POST   | `/v1/ops/session` (password, for a 12-hour reader session) | the password |
  * | GET    | `/v1/ops/{overview,records,record,findings,changes,sources,runs}` | reader |
+ * | GET    | `/v1/ops/settings`, POST the same  | a password session |
  * | GET    | `/`, `/ui/app.js`, `/ui/app.css`| anyone       |
  *
  * The last row is the operations view: a static page that holds no data and no credential. Everything it shows it
@@ -65,6 +66,7 @@ import { readerIdentity } from './capabilities.mjs';
 import { passwordSessions } from './password.mjs';
 import { subjectOf } from './contract.mjs';
 import { checkRun } from './collections.mjs';
+import { SettingsError } from './settings.mjs';
 
 /** The operations view's files, read once. Nothing outside this list is served. */
 const UI = Object.freeze(Object.fromEntries(
@@ -150,7 +152,7 @@ async function readJson(request, maxBodyBytes) {
  *   now?: () => Date,
  * }} parts
  */
-export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, operations, runs, monitor, log = defaultLog, now = () => new Date() }) {
+export function createIntelHandler({ config, publishers, events, registry, store, readiness, application, operations, runs, monitor, settings, log = defaultLog, now = () => new Date() }) {
   const operatorEnabled = Boolean(config.operatorToken);
   const passwords = passwordSessions({ file: config.passwordFile ?? null, now });
   const credentials = { operatorToken: config.operatorToken, readerToken: config.readerToken ?? null, passwords, now };
@@ -231,7 +233,41 @@ export function createIntelHandler({ config, publishers, events, registry, store
     return { status: 200, body };
   };
 
+  /** Settings are for the person who signed in, not for a program's read token: no token in a file can change the stack. */
+  const person = (request) => {
+    const { claimedName } = reader(request);
+    if (!passwords.accepts(bearer(request) ?? '')) throw new RequestError(403, 'SIGN_IN_REQUIRED', 'sign in with the password to see or change settings');
+    if (!settings) throw new RequestError(404, 'NOT_FOUND', 'settings are not connected on this service');
+    return claimedName;
+  };
+
   const routes = [
+    {
+      method: 'GET',
+      path: /^\/v1\/ops\/settings$/,
+      handle: async (request) => {
+        person(request);
+        const service = new URL(request.url, 'http://localhost').searchParams.get('service');
+        return { status: 200, body: await (service ? settings.variables(service) : settings.services()) };
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/v1\/ops\/settings$/,
+      handle: async (request) => {
+        const by = person(request);
+        let body;
+        // The parser's own message quotes what it read, which here may be a secret.
+        try { body = JSON.parse(await readText(request)); } catch (error) {
+          if (error instanceof RequestError) throw error;
+          throw new RequestError(400, 'BODY_INVALID', 'the body is not JSON');
+        }
+        const answer = await settings.change({ service: body?.service, name: body?.name, value: body?.value, revision: body?.revision, by });
+        // Who changed which variable. Never the value.
+        log({ event: 'settings.changed', service: answer.service, name: answer.name, revision: answer.revision, claimedName: by, at: now().toISOString() });
+        return { status: 200, body: answer };
+      },
+    },
     // ── Operations view: static shell, then read-only data behind the reader boundary ────────────────────────
     ...Object.entries(UI).map(([path, file]) => ({
       method: 'GET',
@@ -537,8 +573,8 @@ export function createIntelHandler({ config, publishers, events, registry, store
  * retry is the safe answer when identity makes a resend free.
  */
 function failure(error, log, now) {
-  if (error instanceof RequestError) {
-    return { status: error.status, body: { status: 'error', code: error.code, message: error.message, ...error.extra } };
+  if (error instanceof RequestError || error instanceof SettingsError) {
+    return { status: error.status, body: { status: 'error', code: error.code, message: error.message, ...(error.extra ?? {}) } };
   }
   if (error instanceof TypeError) {
     return { status: 400, body: { status: 'error', code: 'REQUEST_INVALID', message: error.message } };
