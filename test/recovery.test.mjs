@@ -36,6 +36,10 @@ test('a backup alone, an old one, a failed copy and an unverified drill are each
     await send(docs.host({ provenance: observation({ source: { system: 'host' }, observedAt: T }) }));
     await send(stage('local-backup', { performedAt: '2026-12-27T00:00:00Z' }));
     assert.deepEqual(await attention(), { 'local-backup': ['recovery-late', 'no-off-host-copy'] });
+    // What the front page asks to be acted on names the records; gaps in evidence are not actions.
+    const { actions } = await operations.overview();
+    assert.deepEqual(actions.map((x) => x.code).sort(), ['no-off-host-copy', 'recovery-late']);
+    assert.ok(actions.every((x) => x.records.length === 1 && x.records[0].id === 'recovery:host-1/local-backup'));
     await send(stage('local-backup', later));
     await send(stage('off-host-copy', { outcome: 'failed' }));
     await send(stage('restore-drill', { copy: 'local', verified: 3, booted: 7, files: 8 }));
