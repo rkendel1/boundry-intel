@@ -30,6 +30,8 @@ export const FINDINGS = Object.freeze({
   'ci-failing': finding('investigate', 'Latest CI run failed', 'A build or release path is broken; running systems are not necessarily affected.'),
   'certificate-expiring': finding('investigate', `Certificate expires within ${CERT_WARNING_DAYS} days`, 'Renewal should have happened.'),
   'port-check-only': finding('evidence', 'Route checked only by an open port', 'Nothing says the application behind it works.'),
+  'datastore-not-ready': finding('failure', 'Database is not ready', 'Everything that stores data in it is affected.'),
+  'audit-log-large': finding('investigate', 'Audit log is over 1 GB', 'Something may be calling the database far more than it should; the log and every backup grow with it.'),
   'recovery-failed': finding('failure', 'Backup, off-host copy or restore drill failed', 'The last attempt did not succeed, so what can be recovered is older than it should be, or unproven.'),
   'recovery-late': finding('investigate', 'Backup or restore evidence is old', 'Data written since would be lost, and an old drill says nothing about current data.'),
   'no-off-host-copy': finding('investigate', 'No off-host copy on record', 'A backup on the same machine does not survive losing the machine.'),
@@ -44,7 +46,7 @@ export const FINDINGS = Object.freeze({
 /** How old each stage may be when it is looked at: the backup and its copy are hourly, the drill weekly. */
 export const RECOVERY_MAX_HOURS = Object.freeze({ 'local-backup': 3, 'off-host-copy': 36, 'restore-drill': 192 });
 /** How long a source may be silent before its records are not known to be current: the deployed schedules plus slack. */
-export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, 'boundry-ci': 8, github: 30 });
+export const EXPECTED_HOURS = Object.freeze({ host: 8, edge: 8, feltdb: 8, appboundry: 8, 'boundry-ci': 8, github: 30 });
 /** Systems whose facts the registry is meant to hold. One with no record is a gap, not an empty answer. */
 export const EXPECTED_SYSTEMS = Object.freeze([
   ['github', 'Repositories, releases, CI results'],
@@ -140,6 +142,8 @@ export class OperationsView {
         ci: count(m.items.filter((i) => i.kind === 'workflow' && i.currency !== 'not-seen'), (i) => (i.facts.conclusion === 'success' ? 'passing' : i.facts.conclusion === 'failure' ? 'failing' : 'other')),
       },
       recoveryMaxHours: RECOVERY_MAX_HOURS,
+      datastores: m.items.filter((i) => i.kind === 'datastore' && i.currency !== 'not-seen').map((i) => ({ id: i.id, ...i.facts })),
+      apps: m.items.filter((i) => i.kind === 'hosted-app' && i.currency !== 'not-seen').map((i) => ({ id: i.id, ...i.facts })),
       exceptions: Object.entries(count(attention, (a) => a.code)).map(([code, n]) => ({ code, count: n, label: FINDINGS[code].label, category: FINDINGS[code].category })).sort((a, b) => b.count - a.count),
       // Nothing performs a functional operation yet, so nothing can be listed as verified healthy.
       functionallyVerified: 0,
@@ -384,6 +388,10 @@ function build(rows, observationRows, observedCommits, publisherList, now) {
     if (item.currency === 'overdue') flag(item, 'overdue', 'its source is past its expected interval', 'a collection within the interval');
     // Gone from its source: its last state is history, not a condition to report now. Ledger records are history by nature.
     if (item.currency === 'not-seen' && item.kind !== 'deployment') continue;
+    if (item.kind === 'datastore') {
+      if (!f.ready) flag(item, 'datastore-not-ready', 'its readiness check does not pass', 'ready');
+      if (f.auditBytes > 1e9) flag(item, 'audit-log-large', `${(f.auditBytes / 1e9).toFixed(1)} GB`, 'under 1 GB');
+    }
     if (item.kind === 'recovery') {
       if (f.outcome === 'failed') flag(item, 'recovery-failed', f.failed?.length ? `failed: ${f.failed.join(', ')}` : 'the job reported failure', 'succeeded');
       // Age when last looked at, not now: a silent collector is reported as overdue, not as a late backup.
@@ -503,6 +511,8 @@ function factsOf(d) {
     case 'workflow': return { name: d.name, conclusion: d.run?.conclusion, status: d.run?.status, commit: d.run?.commit, startedAt: d.run?.startedAt, url: d.run?.url };
     case 'build': return { ledger: d.ledger, releaseId: d.releaseId, commit: d.commit, artifacts: d.artifacts.length };
     case 'deployment': return { ledger: d.ledger, releaseId: d.releaseId, service: d.target.service, outcome: d.outcome, startedAt: d.startedAt, finishedAt: d.finishedAt, restoredReleaseId: d.restoredReleaseId };
+    case 'datastore': return { name: d.name, ready: d.ready, bytes: d.bytes, auditBytes: d.auditBytes };
+    case 'hosted-app': return { name: d.name, state: d.state };
     case 'recovery': return { stage: d.name, outcome: d.outcome, performedAt: d.performedAt, stamp: d.stamp, bytes: d.bytes, seconds: d.seconds, items: d.items, failed: d.failed, verified: d.verified, booted: d.booted, files: d.files, copy: d.copy, secretsIncluded: d.secretsIncluded };
     case 'host': return { os: d.os, kernel: d.kernel, arch: d.arch, cpus: d.cpus, memoryBytes: d.memoryBytes };
     case 'runtime': return { type: d.type, name: d.name, state: d.state, health: d.health, restartCount: d.restartCount, startedAt: d.startedAt, image: d.image, imageId: d.imageId, configDigest: d.configDigest, healthCheck: d.healthCheck, healthFailure: d.healthFailure, project: d.project, commit: d.commit, ports: d.ports };

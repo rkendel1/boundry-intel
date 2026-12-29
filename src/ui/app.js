@@ -87,6 +87,7 @@ const views = {};
 
 // The front page answers one question: what needs doing. Everything else is one click further.
 const AREAS = [
+  ['Databases', ['datastore-not-ready', 'audit-log-large']],
   ['Backups and recovery', ['recovery-failed', 'recovery-late', 'no-off-host-copy']],
   ['Running services', ['unhealthy', 'unit-failed', 'not-running', 'image-drift']],
   ['Web routes and certificates', ['route-down', 'certificate-expired', 'certificate-expiring', 'target-unhealthy']],
@@ -147,6 +148,17 @@ function needs(o) {
   return cards.length ? h('div', { class: 'cards' }, cards.map((c) => c.el)) : h('p', { class: 'allclear' }, 'Nothing needs you, as far as what is collected shows.');
 }
 
+/** Size of each database, longest bar the largest; the audit log is the part drawn in the warning colour. */
+function databases(list) {
+  const most = Math.max(1, ...list.map((x) => x.bytes ?? 0));
+  return h('div', { class: 'tile' }, h('h3', {}, 'Databases: size, audit log marked'), list.length ? list.map((x) => {
+    const chart = svg('svg', { viewBox: '0 0 100 8', preserveAspectRatio: 'none', class: 'bar', 'aria-hidden': 'true' });
+    const audit = ((x.auditBytes ?? 0) / most) * 100;
+    chart.append(svg('rect', { x: 0, y: 0, width: audit, height: 8, class: 'fill-warn' }), svg('rect', { x: audit, y: 0, width: Math.max(1, (((x.bytes ?? 0) - (x.auditBytes ?? 0)) / most) * 100), height: 8, class: x.ready ? 'fill-ok' : 'fill-bad' }));
+    return h('div', { class: 'gauge' }, h('div', { class: 'gauge-head' }, ref(x.id, x.name), h('span', { class: x.ready ? 'dim' : 'bad-text' }, `${x.ready ? '' : 'not ready · '}${((x.bytes ?? 0) / 1e9).toFixed(1)} GB, ${((x.auditBytes ?? 0) / 1e9).toFixed(1)} GB audit`)), chart);
+  }) : h('p', { class: 'dim' }, 'Nothing collected.'));
+}
+
 views.overview = async () => {
   const o = await api('overview');
   const { containers: c, routes: r, ci } = o.status;
@@ -156,6 +168,8 @@ views.overview = async () => {
     h('h2', {}, 'Status'),
     h('div', { class: 'tiles' },
       freshness(o.recovery, o.recoveryMaxHours),
+      databases(o.datastores),
+      bar('Hosted apps', [['running', o.apps.filter((a) => a.state === 'running').length, 'ok'], ['stopped', o.apps.filter((a) => a.state === 'stopped').length, 'none']], '#/records?kind=hosted-app'),
       bar('Containers', [['running', c.running ?? 0, 'ok'], ['unhealthy', c.unhealthy ?? 0, 'bad'], ['stopped', c.stopped ?? 0, 'warn']], '#/hosts'),
       bar('Web routes', [['healthy', r.healthy ?? 0, 'ok'], ['down', r.down ?? 0, 'bad'], ['only a port checked', r.portOnly ?? 0, 'none']], '#/routes'),
       bar('Latest builds', [['passing', ci.passing ?? 0, 'ok'], ['failing', ci.failing ?? 0, 'bad'], ['other', ci.other ?? 0, 'none']], '#/records?kind=workflow')),

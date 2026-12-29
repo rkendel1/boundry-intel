@@ -145,7 +145,9 @@
                     "operator",
                     "integration",
                     "host",
-                    "edge"
+                    "edge",
+                    "feltdb",
+                    "appboundry"
                   ]
                 },
                 "locator": {
@@ -1004,6 +1006,12 @@
           "$ref": "#/$defs/recovery"
         },
         {
+          "$ref": "#/$defs/datastore"
+        },
+        {
+          "$ref": "#/$defs/hostedApp"
+        },
+        {
           "$ref": "#/$defs/relationship"
         }
       ]
@@ -1781,6 +1789,97 @@
     "id-recovery": {
       "type": "string",
       "pattern": "^recovery:[a-z][a-z0-9-]{1,63}/(local-backup|off-host-copy|restore-drill)$"
+    },
+    "id-datastore": {
+      "type": "string",
+      "pattern": "^datastore:[a-z][a-z0-9-]{1,63}/[a-z][a-z0-9-]{1,63}$"
+    },
+    "datastore": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "datastore"
+        },
+        "id": {
+          "$ref": "#/$defs/id-datastore"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "host": {
+          "$ref": "#/$defs/id-host"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "auditBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "host",
+        "name",
+        "ready"
+      ],
+      "additionalProperties": false
+    },
+    "id-hostedApp": {
+      "type": "string",
+      "pattern": "^hosted-app:[a-z][a-z0-9-]{1,63}/[a-z][a-z0-9-]{1,63}$"
+    },
+    "hostedApp": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "boundry.registry/1"
+        },
+        "kind": {
+          "const": "hosted-app"
+        },
+        "id": {
+          "$ref": "#/$defs/id-hostedApp"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "host": {
+          "$ref": "#/$defs/id-host"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "stopped"
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "kind",
+        "provenance",
+        "host",
+        "name",
+        "state"
+      ],
+      "additionalProperties": false
     }
   }
 }
