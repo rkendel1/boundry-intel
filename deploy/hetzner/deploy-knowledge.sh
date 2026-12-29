@@ -57,6 +57,8 @@ run() {
   [ "$knowledge" = no ] || set -- -e BOUNDRY_INTEL_KNOWLEDGE_SOURCES=/etc/boundry-intel/knowledge-sources.json \
     -v "$BASE/mirrors":/mirrors:ro \
     -v "$SOURCES":/etc/boundry-intel/knowledge-sources.json:ro
+  # Apply requests go out; the host program's answers come back read-only.
+  [ -d /var/lib/boundry-apply/requests ] && set -- "$@" -v /var/lib/boundry-apply/requests:/apply/requests -v /var/lib/boundry-apply/results:/apply/results:ro
   docker run -d --name "$CONTAINER" --restart unless-stopped --env-file "$BASE/env" -v "$VOLUME":/data "$@" \
     -p "127.0.0.1:$PORT:8080" "$image" >/dev/null
 }

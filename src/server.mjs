@@ -243,6 +243,21 @@ export function createIntelHandler({ config, publishers, events, registry, store
 
   const routes = [
     {
+      method: 'POST',
+      path: /^\/v1\/ops\/settings\/apply$/,
+      handle: async (request) => {
+        const by = person(request);
+        let service;
+        try { service = JSON.parse(await readText(request)).service; } catch (error) {
+          if (error instanceof RequestError) throw error;
+          throw new RequestError(400, 'BODY_INVALID', 'send {"service": …}');
+        }
+        const answer = await settings.apply({ service, by });
+        log({ event: 'settings.apply', service, claimedName: by, at: now().toISOString() });
+        return { status: 202, body: answer };
+      },
+    },
+    {
       method: 'GET',
       path: /^\/v1\/ops\/settings$/,
       handle: async (request) => {

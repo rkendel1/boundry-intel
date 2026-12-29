@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { settingsFrom } from '../src/settings.mjs';
+import { applyThrough, settingsFrom } from '../src/settings.mjs';
 
 const fake = () => {
   const refs = {
@@ -40,4 +43,17 @@ test('a change replaces one listed variable at the revision seen, and a refusal 
   await refused({ name: 'PORT', value: 'two\nlines' }, 400);
   await refused({ service: '../x', name: 'PORT', value: 'x' }, 404);
   assert.equal(client.puts.length, 1);
+});
+
+test('applying only leaves a request, and only for a service the host turned on', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'apply-'));
+  mkdirSync(join(dir, 'requests'));
+  mkdirSync(join(dir, 'results'));
+  writeFileSync(join(dir, 'results', 'enabled.json'), '["portal"]');
+  const settings = settingsFrom(fake(), applyThrough(dir));
+  assert.equal((await settings.apply({ service: 'portal', by: 'tester' })).state, 'waiting');
+  assert.deepEqual(readdirSync(join(dir, 'requests')), ['portal.json']);
+  assert.equal((await settings.variables('portal')).apply.state, 'waiting');
+  await assert.rejects(settings.apply({ service: 'vars', by: 'tester' }), (e) => e.status === 404);
+  assert.deepEqual(applyThrough(dir).status('intent'), { available: false });
 });
