@@ -85,27 +85,99 @@ async function pagedRecords(params, heads, row, empty, offsetState = { offset: 0
 /* ---------------------------------------------------------------- views */
 const views = {};
 
+// The front page answers one question: what needs doing. Everything else is one click further.
+const AREAS = [
+  ['Backups and recovery', ['recovery-failed', 'recovery-late', 'no-off-host-copy']],
+  ['Running services', ['unhealthy', 'unit-failed', 'not-running', 'image-drift']],
+  ['Web routes and certificates', ['route-down', 'certificate-expired', 'certificate-expiring', 'target-unhealthy']],
+  ['Builds', ['ci-failing']],
+];
+const URGENT = ['failure', 'drift'];
+const svg = (tag, attrs) => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+};
+
+/** One bar split by share, with its numbers written out so nothing depends on colour. */
+function bar(title, parts, href) {
+  const total = parts.reduce((n, [, value]) => n + value, 0);
+  const chart = svg('svg', { viewBox: '0 0 100 8', preserveAspectRatio: 'none', class: 'bar', 'aria-hidden': 'true' });
+  let x = 0;
+  for (const [, value, tone] of parts) {
+    if (!value) continue;
+    const width = (value / total) * 100;
+    chart.append(svg('rect', { x, y: 0, width, height: 8, class: `fill-${tone}` }));
+    x += width;
+  }
+  return h('a', { class: 'tile', href },
+    h('h3', {}, title), total ? chart : h('p', { class: 'dim' }, 'Nothing collected.'),
+    h('div', { class: 'legend' }, parts.filter(([, value]) => value).map(([name, value, tone]) => h('span', {}, h('i', { class: `dot fill-${tone}` }), `${value} ${name}`))));
+}
+
+/** How old each recovery stage is against how old it is allowed to be: a full bar is late. */
+function freshness(reported, limits) {
+  return h('div', { class: 'tile' }, h('h3', {}, 'Backups: age against limit'), STAGES.map(([stage, title]) => {
+    const r = reported.find((x) => x.stage === stage);
+    const hours = r ? Math.max(0, (Date.now() - Date.parse(r.performedAt)) / 3_600_000) : null;
+    const bad = !r || r.outcome !== 'succeeded' || hours > limits[stage];
+    const chart = svg('svg', { viewBox: '0 0 100 8', preserveAspectRatio: 'none', class: 'bar', 'aria-hidden': 'true' });
+    chart.append(svg('rect', { x: 0, y: 0, width: r ? Math.max(2, Math.min(100, (hours / limits[stage]) * 100)) : 100, height: 8, class: bad ? 'fill-bad' : 'fill-ok' }));
+    return h('div', { class: 'gauge' },
+      h('div', { class: 'gauge-head' }, r ? ref(r.id, title) : h('span', {}, title),
+        h('span', { class: bad ? 'bad-text' : 'dim' }, !r ? 'never reported' : `${r.outcome === 'succeeded' ? '' : 'failed, '}${ago(r.performedAt)} · limit ${limits[stage]} h`)),
+      chart);
+  }));
+}
+
+function needs(o) {
+  const cards = AREAS.map(([area, codes]) => {
+    const found = o.actions.filter((a) => codes.includes(a.code));
+    if (!found.length) return null;
+    const urgent = found.some((a) => URGENT.includes(a.category));
+    return { urgent, el: h('div', { class: `card ${urgent ? 'urgent' : ''}` }, h('h3', {}, area), found.map((a) => h('details', {},
+      h('summary', {}, h('b', {}, a.records.length), ` ${a.label}`),
+      h('p', { class: 'dim' }, a.why),
+      h('ul', {}, a.records.slice(0, 8).map((r) => h('li', {}, ref(r.id, r.title), h('span', { class: 'dim' }, ` ${r.observed}`)))),
+      a.records.length > 8 && h('a', { href: `#/findings?category=${a.category}&code=${a.code}` }, `All ${a.records.length}`)))) };
+  }).filter(Boolean);
+  const silent = o.sources.filter((s) => s.state !== 'current' || (s.lastRun && !s.lastRun.ok));
+  if (silent.length) cards.push({ urgent: true, el: h('div', { class: 'card urgent' }, h('h3', {}, 'Data collection'), h('p', {}, `${silent.length} source(s) failed or are behind, so what is shown may be out of date.`), h('ul', {}, silent.map((s) => h('li', {}, s.name))), h('a', { href: '#/sources' }, 'See sources')) });
+  cards.sort((a, b) => Number(b.urgent) - Number(a.urgent));
+  return cards.length ? h('div', { class: 'cards' }, cards.map((c) => c.el)) : h('p', { class: 'allclear' }, 'Nothing needs you, as far as what is collected shows.');
+}
+
 views.overview = async () => {
   const o = await api('overview');
-  const list = (query, text) => h('a', { href: `#/records?${new URLSearchParams(query)}` }, text);
-  const overdue = o.sources.filter((s) => s.state !== 'current');
-  const failing = o.sources.filter((s) => s.lastRun && (!s.lastRun.ok || s.lastRun.incomplete.length));
+  const { containers: c, routes: r, ci } = o.status;
   return [
-    h('h1', {}, 'Overview'),
-    h('p', { class: 'dim' }, 'As of ', when(o.at), '. Counts are of records held; a record existing does not mean the thing it describes is healthy.'),
-    failing.length > 0 && h('div', { class: 'notice' }, `${failing.length} source(s) reported a failed or incomplete last run: `, failing.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
-    overdue.length > 0 && h('div', { class: 'notice' }, `${overdue.length} source(s) have not collected on schedule, so their records may be out of date: `, overdue.map((s) => s.name).join(', '), '. ', h('a', { href: '#/sources' }, 'See sources')),
+    h('h1', {}, 'Needs you'),
+    needs(o),
+    h('h2', {}, 'Status'),
+    h('div', { class: 'tiles' },
+      freshness(o.recovery, o.recoveryMaxHours),
+      bar('Containers', [['running', c.running ?? 0, 'ok'], ['unhealthy', c.unhealthy ?? 0, 'bad'], ['stopped', c.stopped ?? 0, 'warn']], '#/hosts'),
+      bar('Web routes', [['healthy', r.healthy ?? 0, 'ok'], ['down', r.down ?? 0, 'bad'], ['only a port checked', r.portOnly ?? 0, 'none']], '#/routes'),
+      bar('Latest builds', [['passing', ci.passing ?? 0, 'ok'], ['failing', ci.failing ?? 0, 'bad'], ['other', ci.other ?? 0, 'none']], '#/records?kind=workflow')),
+    o.missingSystems.length > 0 && h('p', { class: 'dim' }, 'Not connected yet, so nothing above covers them: ', o.missingSystems.map((m) => m.system).join(', '), '.'),
+    h('p', { class: 'dim' }, 'As of ', when(o.at), '. No component is verified by using it. ', h('a', { href: '#/details' }, 'Details')),
+  ];
+};
+
+views.details = async () => {
+  const o = await api('overview');
+  const list = (query, text) => h('a', { href: `#/records?${new URLSearchParams(query)}` }, text);
+  return [
+    h('h1', {}, 'Details'),
+    h('p', {}, [['findings', 'All findings'], ['records', 'All records'], ['dependencies', 'Dependencies'], ['changes', 'Changes'], ['sources', 'Sources']].map(([key, text], i) => [i ? ' · ' : '', h('a', { href: `#/${key}` }, text)])),
     recovery(o.recovery),
     h('div', { class: 'columns' },
       h('section', {}, CATEGORIES.map(([category, title, none]) => [h('h2', {}, h('a', { href: `#/findings?category=${category}` }, title)),
-        table(['What', 'Records'], o.exceptions.filter((e) => e.category === category).map((e) => [e.label, h('a', { href: `#/findings?category=${category}&code=${e.code}` }, e.count)]), none)]),
-        h('h2', {}, 'Verified healthy'), h('p', { class: 'dim' }, o.functionallyVerified ? `${o.functionallyVerified} operations verified.` : 'Nothing. No source performs a functional operation, so no component can be called verified healthy.')),
+        table(['What', 'Records'], o.exceptions.filter((e) => e.category === category).map((e) => [e.label, h('a', { href: `#/findings?category=${category}&code=${e.code}` }, e.count)]), none)])),
       h('section', {}, h('h2', {}, 'Inventory'),
-        table(['Kind', 'Records'], Object.entries(o.byKind).sort().map(([k, n]) => [k, list({ kind: k }, n)]))),
-      h('section', {}, h('h2', {}, 'Running (last observed)'),
-        table(['', ''], [['Containers running', `${o.running.containers} of ${o.running.containersSeen} seen`], ['Services active', o.running.services]]),
+        table(['Kind', 'Records'], Object.entries(o.byKind).sort().map(([k, n]) => [k, list({ kind: k }, n)])),
         h('h2', {}, 'Evidence'),
-        table(['Class', 'Records'], [['Observed', list({ evidence: 'observed' }, o.byEvidence.observed)], ['Declared', list({ evidence: 'declared' }, o.byEvidence.declared)], ['Verified', `${o.byEvidence.verified} — no source records functional verification yet`]]),
+        table(['Class', 'Records'], [['Observed', list({ evidence: 'observed' }, o.byEvidence.observed)], ['Declared', list({ evidence: 'declared' }, o.byEvidence.declared)], ['Verified', o.byEvidence.verified]]),
         h('h2', {}, 'Currency'),
         table(['State', 'Records'], [['Current', list({ currency: 'current' }, o.byCurrency.current)], ['Not in latest collection', list({ currency: 'not-seen' }, o.byCurrency['not-seen'])], ['Source overdue', list({ currency: 'overdue' }, o.byCurrency.overdue)], ['Revised since first recorded', h('a', { href: '#/changes' }, o.revised)]])),
       h('section', {}, h('h2', {}, 'Not collected'),
@@ -310,7 +382,7 @@ views.record = async (id) => {
 };
 
 /* ---------------------------------------------------------------- shell */
-const NAV = [['overview', 'Overview'], ['findings', 'Findings'], ['records', 'Records'], ['hosts', 'Hosts'], ['deployments', 'Deployments'], ['routes', 'Routes'], ['dependencies', 'Dependencies'], ['changes', 'Changes'], ['sources', 'Sources']];
+const NAV = [['overview', 'Needs you'], ['hosts', 'Services'], ['routes', 'Routes'], ['deployments', 'Deployments'], ['details', 'Details']];
 
 function signIn(message) {
   sessionStorage.clear();

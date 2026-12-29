@@ -130,6 +130,16 @@ export class OperationsView {
       byEvidence: { observed: 0, declared: 0, verified: 0, ...count(m.items, (i) => i.evidence) },
       byCurrency: { current: 0, 'not-seen': 0, overdue: 0, ...count(m.items, (i) => i.currency) },
       running: { containers: containers.filter((c) => c.facts.state === 'running').length, containersSeen: containers.length, services: m.items.filter((i) => i.facts.type === 'unit' && i.facts.state === 'active').length },
+      // What an operator may have to act on, with the records concerned. Gaps in evidence and old records are not actions.
+      actions: Object.entries(FINDINGS).filter(([, f]) => ['failure', 'drift', 'investigate'].includes(f.category))
+        .map(([code, f]) => ({ code, category: f.category, label: f.label, why: f.why, records: attention.filter((a) => a.code === code).map((a) => ({ id: a.id, title: a.title, observed: a.observed })) }))
+        .filter((a) => a.records.length),
+      status: {
+        containers: count(containers.filter((c) => c.currency !== 'not-seen'), (c) => (c.facts.state !== 'running' ? 'stopped' : c.facts.health === 'unhealthy' ? 'unhealthy' : 'running')),
+        routes: count(m.items.filter((i) => i.kind === 'route' && i.facts.enabled && i.currency !== 'not-seen'), (i) => (['down', 'degraded'].includes(i.facts.health) ? 'down' : i.facts.checks.some((c) => c !== 'tcp') && i.facts.health === 'healthy' ? 'healthy' : 'portOnly')),
+        ci: count(m.items.filter((i) => i.kind === 'workflow' && i.currency !== 'not-seen'), (i) => (i.facts.conclusion === 'success' ? 'passing' : i.facts.conclusion === 'failure' ? 'failing' : 'other')),
+      },
+      recoveryMaxHours: RECOVERY_MAX_HOURS,
       exceptions: Object.entries(count(attention, (a) => a.code)).map(([code, n]) => ({ code, count: n, label: FINDINGS[code].label, category: FINDINGS[code].category })).sort((a, b) => b.count - a.count),
       // Nothing performs a functional operation yet, so nothing can be listed as verified healthy.
       functionallyVerified: 0,
