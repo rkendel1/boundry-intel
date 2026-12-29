@@ -27,9 +27,9 @@ const EVENT_EVIDENCED_KINDS = Object.freeze(['product', 'product-version', 'repo
  * `release` and `workflow` are what a source authority says *about a repository*: they name it in `repository`, so they
  * share its subject (`subjectOf`) and its publisher, and may be submitted before or after the repository's own record.
  */
-export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment', 'host', 'runtime', 'route', 'recovery', 'datastore', 'hosted-app']);
+export const ENTITY_KINDS = Object.freeze([...EVENT_EVIDENCED_KINDS, 'release', 'workflow', 'build', 'deployment', 'host', 'runtime', 'route', 'recovery', 'datastore', 'hosted-app', 'config-store']);
 /** The kinds that name the host they were observed on, which is therefore their subject. */
-export const HOST_SCOPED_KINDS = Object.freeze(['runtime', 'route', 'recovery', 'datastore', 'hosted-app']);
+export const HOST_SCOPED_KINDS = Object.freeze(['runtime', 'route', 'recovery', 'datastore', 'hosted-app', 'config-store']);
 /**
  * The stages of a host's recovery evidence. Each is its own statement: a set being written says nothing about a copy off
  * the host, and neither says anything about a restore. The registry holds what a job reported, never a backup.
@@ -108,7 +108,7 @@ export const PRINCIPAL_TYPES = Object.freeze(['user', 'service', 'device', 'appl
 /** Provenance. `reference` points at an authority and must say where; `observation` is Boundry's own record. */
 export const PROVENANCE_KINDS = Object.freeze(['reference', 'observation']);
 export const AUTHORITY_SYSTEMS = Object.freeze(['github', 'npm', 'product-repository', 'product-manifest', 'boundry-ci']);
-export const OBSERVER_SYSTEMS = Object.freeze(['boundry.event', 'operator', 'integration', 'host', 'edge', 'feltdb', 'appboundry']);
+export const OBSERVER_SYSTEMS = Object.freeze(['boundry.event', 'operator', 'integration', 'host', 'edge', 'feltdb', 'appboundry', 'resolver']);
 export const SOURCE_SYSTEMS = Object.freeze([...AUTHORITY_SYSTEMS, ...OBSERVER_SYSTEMS]);
 export const ASSERTER_TYPES = Object.freeze(['operator', 'integration', 'product', 'job']);
 
@@ -200,6 +200,7 @@ export function registryIdOf(document) {
     case 'runtime': return `runtime:${hostName(document.host)}/${document.type}/${document.name}`;
     case 'route': return `route:${hostName(document.host)}/${document.router}/${document.name}`;
     case 'datastore': return `datastore:${hostName(document.host)}/${document.name}`;
+    case 'config-store': return `config-store:${hostName(document.host)}/${document.name}`;
     case 'hosted-app': return `hosted-app:${hostName(document.host)}/${document.name}`;
     case 'recovery': return `recovery:${hostName(document.host)}/${document.name}`;
     case 'relationship': return `relationship:${document.type}:${digestOf([document.from, document.to]).slice('sha256:'.length, 'sha256:'.length + 16)}`;
@@ -257,6 +258,7 @@ export function isRegistryId(id, kinds = [...KINDS, 'event']) {
       return SLUG.test(host) && RECOVERY_STAGES.includes(stage) && more.length === 0;
     }
     case 'datastore':
+    case 'config-store':
     case 'hosted-app': {
       const [host, name, ...more] = rest.split('/');
       return SLUG.test(host) && SLUG.test(name ?? '') && more.length === 0;
@@ -566,6 +568,16 @@ ENTITIES['hosted-app'] = {
     c.registryId(d.host, '/host', ['host']);
     c.pattern(d.name, '/name', SLUG, LIMITS.identifier, 'registry.hosted-app.invalid', 'must be an application name');
     c.oneOf(d.state, '/state', ['running', 'stopped']);
+  },
+};
+
+ENTITIES['config-store'] = {
+  members: ['host', 'name', 'values', 'secrets', 'others'],
+  required: ['host', 'name', 'values', 'secrets'],
+  check(c, d) {
+    c.registryId(d.host, '/host', ['host']);
+    c.pattern(d.name, '/name', SLUG, LIMITS.identifier, 'registry.config-store.invalid', 'must be a store name');
+    for (const count of ['values', 'secrets', 'others']) c.integer(d[count], `/${count}`, 0);
   },
 };
 

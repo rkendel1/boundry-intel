@@ -101,7 +101,7 @@ const svg = (tag, attrs) => {
 };
 
 /** One bar split by share, with its numbers written out so nothing depends on colour. */
-function bar(title, parts, href) {
+function bar(title, parts, href, empty = 'Nothing collected.') {
   const total = parts.reduce((n, [, value]) => n + value, 0);
   const chart = svg('svg', { viewBox: '0 0 100 8', preserveAspectRatio: 'none', class: 'bar', 'aria-hidden': 'true' });
   let x = 0;
@@ -112,7 +112,7 @@ function bar(title, parts, href) {
     x += width;
   }
   return h('a', { class: 'tile', href },
-    h('h3', {}, title), total ? chart : h('p', { class: 'dim' }, 'Nothing collected.'),
+    h('h3', {}, title), total ? chart : h('p', { class: 'dim' }, empty),
     h('div', { class: 'legend' }, parts.filter(([, value]) => value).map(([name, value, tone]) => h('span', {}, h('i', { class: `dot fill-${tone}` }), `${value} ${name}`))));
 }
 
@@ -169,6 +169,7 @@ views.overview = async () => {
     h('div', { class: 'tiles' },
       freshness(o.recovery, o.recoveryMaxHours),
       databases(o.datastores),
+      bar('Settings held by Resolver', [['settings', o.stores.reduce((n, s) => n + s.values, 0), 'ok'], ['secrets', o.stores.reduce((n, s) => n + s.secrets, 0), 'warn'], ['other', o.stores.reduce((n, s) => n + (s.others ?? 0), 0), 'none']], '#/records?kind=config-store', o.stores.length ? 'Connected, and holds nothing yet.' : 'Nothing collected.'),
       bar('Hosted apps', [['running', o.apps.filter((a) => a.state === 'running').length, 'ok'], ['stopped', o.apps.filter((a) => a.state === 'stopped').length, 'none']], '#/records?kind=hosted-app'),
       bar('Containers', [['running', c.running ?? 0, 'ok'], ['unhealthy', c.unhealthy ?? 0, 'bad'], ['stopped', c.stopped ?? 0, 'warn']], '#/hosts'),
       bar('Web routes', [['healthy', r.healthy ?? 0, 'ok'], ['down', r.down ?? 0, 'bad'], ['only a port checked', r.portOnly ?? 0, 'none']], '#/routes'),
