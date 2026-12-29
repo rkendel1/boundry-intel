@@ -20,7 +20,7 @@ const fake = () => {
     list: async (prefix) => ({ refs: Object.keys(refs).filter((r) => r.startsWith(prefix)).map((ref) => ({ ref })) }),
     resolve: async (ref) => { if (!refs[ref]) throw missing(); return { kind: refs[ref].kind, revision: refs[ref].revision }; },
     get: async (ref) => { if (!refs[ref]) throw missing(); assert.notEqual(refs[ref].kind, 'secret'); return refs[ref].value; },
-    put: async (input) => { if (input.expectedRevision !== refs[input.ref].revision) throw Object.assign(new Error(`echo ${input.secret}`), { code: 'CONFLICT' }); puts.push(input); return { revision: input.expectedRevision + 1 }; },
+    put: async (input) => { if (input.expectedRevision !== (refs[input.ref]?.revision ?? 0)) throw Object.assign(new Error(`echo ${input.secret}`), { code: 'CONFLICT' }); puts.push(input); refs[input.ref] = { kind: input.kind ?? refs[input.ref].kind, revision: input.expectedRevision + 1, value: input.secret ?? input.binding.value }; return { revision: input.expectedRevision + 1 }; },
   };
 };
 
@@ -56,4 +56,20 @@ test('applying only leaves a request, and only for a service the host turned on'
   assert.equal((await settings.variables('portal')).apply.state, 'waiting');
   await assert.rejects(settings.apply({ service: 'vars', by: 'tester' }), (e) => e.status === 404);
   assert.deepEqual(applyThrough(dir).status('intent'), { available: false });
+});
+
+test('variables are added and deleted in the service’s list, and names that could run code are refused', async () => {
+  const client = fake();
+  const settings = settingsFrom(client);
+  const names = async () => (await settings.variables('portal')).variables.map((v) => v.name);
+  await settings.add({ service: 'portal', name: 'NEW_TOKEN', value: 'synthetic-new', secret: true, by: 't' });
+  assert.deepEqual(await names(), ['DB', 'NEW_TOKEN', 'PORT', 'TOKEN']);
+  await settings.remove({ service: 'portal', name: 'NEW_TOKEN', by: 't' });
+  assert.deepEqual(await names(), ['DB', 'PORT', 'TOKEN']);
+  await settings.add({ service: 'portal', name: 'NEW_TOKEN', value: 'synthetic-again', secret: true, by: 't' });
+  assert.ok((await names()).includes('NEW_TOKEN'));
+  for (const name of ['NODE_OPTIONS', 'LD_PRELOAD', 'PATH', 'RESOLVER_API_KEY', 'HTTPS_PROXY', 'APP_IMAGE', 'lower']) {
+    await assert.rejects(settings.add({ service: 'portal', name, value: 'x', by: 't' }), (e) => e.status === 400, name);
+  }
+  await assert.rejects(settings.add({ service: 'portal', name: 'PORT', value: 'x', by: 't' }), (e) => e.status === 409);
 });

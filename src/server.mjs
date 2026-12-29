@@ -277,9 +277,12 @@ export function createIntelHandler({ config, publishers, events, registry, store
           if (error instanceof RequestError) throw error;
           throw new RequestError(400, 'BODY_INVALID', 'the body is not JSON');
         }
-        const answer = await settings.change({ service: body?.service, name: body?.name, value: body?.value, revision: body?.revision, by });
+        const action = body?.action ?? 'change';
+        const does = { change: 'change', add: 'add', delete: 'remove' };
+        if (!Object.hasOwn(does, action)) throw new RequestError(400, 'BODY_INVALID', 'action must be change, add or delete');
+        const answer = await settings[does[action]]({ service: body?.service, name: body?.name, value: body?.value, revision: body?.revision, secret: body?.secret, by });
         // Who changed which variable. Never the value.
-        log({ event: 'settings.changed', service: answer.service, name: answer.name, revision: answer.revision, claimedName: by, at: now().toISOString() });
+        log({ event: { change: 'settings.changed', add: 'settings.added', delete: 'settings.deleted' }[action], service: answer.service, name: answer.name, revision: answer.revision ?? null, claimedName: by, at: now().toISOString() });
         return { status: 200, body: answer };
       },
     },

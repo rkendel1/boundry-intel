@@ -411,11 +411,12 @@ views.settings = async (service) => {
     h('p', {}, h('a', { href: '#/settings' }, 'All services')),
     h('p', { class: 'notice' }, apply.available ? 'Saving changes what Resolver holds. Press Apply to restart the service with the saved values.' : 'Saving changes what Resolver holds. The running service keeps its old value: applying is not turned on for it.'),
     apply.available && applyPanel(service, apply),
-    table(['Variable', 'Current value', 'Change to'], variables.map((v) => {
+    adder(service),
+    table(['Variable', 'Current value', 'Change to', ''], variables.map((v) => {
       const current = v.kind === 'secret' ? h('span', { class: 'dim' }, 'secret, never shown') : v.value !== undefined ? h('span', { class: 'mono' }, v.value) : h('span', { class: 'dim' }, 'hidden');
       // Only a value that was being shown is replaced on screen; what was hidden stays hidden.
       const saved = (value) => { if (v.value !== undefined) current.textContent = value; };
-      return [h('code', {}, v.name), current, v.editable ? editor(service, v, saved) : h('span', { class: 'dim' }, 'not edited here')];
+      return [h('code', {}, v.name), current, v.editable ? editor(service, v, saved) : h('span', { class: 'dim' }, 'not edited here'), remover(service, v)];
     }), 'This service has no variables.'),
   ];
 };
@@ -441,6 +442,48 @@ function applyPanel(service, first) {
   });
   setTimeout(() => show(first), 100);
   return h('p', {}, button, ' ', said);
+}
+
+/** One change to a service's settings. Answers the reply, or the reason there is none. */
+async function settingsRequest(body) {
+  const res = await fetch('/v1/ops/settings', { method: 'POST', headers: { authorization: `Bearer ${session.token}`, 'boundry-operator': session.name, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await res.json().catch(() => ({}));
+  if (res.status === 401) signIn('Sign in again.');
+  if (!res.ok) throw new Error(answer.message ?? `The service answered ${res.status}.`);
+  return answer;
+}
+
+function adder(service) {
+  const name = h('input', { 'aria-label': 'Name of the new variable', placeholder: 'NAME', required: true, autocomplete: 'off', spellcheck: 'false' });
+  const value = h('input', { 'aria-label': 'Value of the new variable', placeholder: 'Value', required: true, autocomplete: 'new-password' });
+  const secret = h('input', { type: 'checkbox', onchange: () => { value.type = secret.checked ? 'password' : 'text'; } });
+  // A name that sounds secret starts out as one.
+  name.addEventListener('input', () => { name.value = name.value.toUpperCase(); secret.checked = /(SECRET|TOKEN|PASSWORD|_KEY)/.test(name.value); value.type = secret.checked ? 'password' : 'text'; });
+  const said = h('span', { class: 'dim', role: 'alert' });
+  return h('form', {
+    class: 'edit',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        await settingsRequest({ action: 'add', service, name: name.value.trim(), value: value.value, secret: secret.checked });
+        render();
+      } catch (error) { said.textContent = error.message; }
+    },
+  }, name, value, h('label', {}, secret, ' secret'), h('button', { type: 'submit' }, 'Add'), said);
+}
+
+function remover(service, v) {
+  const said = h('span', { class: 'bad-text', role: 'alert' });
+  return h('span', {}, h('button', {
+    type: 'button',
+    onclick: async () => {
+      if (!confirm(`Delete ${v.name} from ${service}?`)) return;
+      try {
+        await settingsRequest({ action: 'delete', service, name: v.name });
+        render();
+      } catch (error) { said.textContent = error.message; }
+    },
+  }, 'Delete'), ' ', said);
 }
 
 function editor(service, v, saved) {
