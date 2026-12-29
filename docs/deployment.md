@@ -325,4 +325,7 @@ that key (`read` and `write` on `ref://prod/*`, never `reveal`). Only a password
 and operator tokens cannot. Secrets are never shown, values are never stored or logged by the registry, and each change
 logs who made it and which variable. Anyone who learns the password can overwrite every setting.
 
-Saving does not change a running service. That needs the change applied to its env file and the service restarted.
+Saving does not change a running service. **Apply** asks the program on the host to do that, where it has been turned on
+(`install-apply.sh` in appboundry's `deploy/boundry`). The registry only leaves a request in `/var/lib/boundry-apply`; the
+host program holds the key that reads secrets and decides what may be applied. Deploy after installing it, so the
+container gets the directory.

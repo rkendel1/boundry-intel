@@ -5,6 +5,9 @@
  *
  * The key needs `read` and `write` on `ref://prod/*` and no `reveal`, so a secret can be replaced and never read back.
  */
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+
 const PREFIX = 'ref://prod/';
 const VARS = `${PREFIX}vars/`;
 const SERVICE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -31,7 +34,30 @@ function translated(error) {
 
 const unwrap = (value) => value?.value ?? value;
 
-export function settingsFrom(client) {
+/**
+ * Asking the host to apply a service's settings. This process can only leave a request; what may be applied and how is
+ * decided by the program on the host, which holds the key that reads secrets. Its answers are mounted read-only here.
+ */
+export function applyThrough(directory) {
+  const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+  const enabled = (service) => SERVICE.test(service) && (read(`${directory}/results/enabled.json`) ?? []).includes(service);
+  return {
+    status(service) {
+      if (!enabled(service)) return { available: false };
+      const waiting = existsSync(`${directory}/requests/${service}.json`);
+      return { available: true, ...(waiting ? { state: 'waiting', message: 'asked; waiting for the server' } : read(`${directory}/results/${service}.json`)) };
+    },
+    ask(service, by) {
+      if (!enabled(service)) throw new SettingsError(404, 'APPLY_OFF', 'applying is not turned on for this service');
+      const next = `${directory}/requests/.${randomBytes(6).toString('hex')}`;
+      writeFileSync(next, `${JSON.stringify({ by })}\n`, { flag: 'wx' });
+      renameSync(next, `${directory}/requests/${service}.json`);
+      return { available: true, state: 'waiting', message: 'asked; waiting for the server' };
+    },
+  };
+}
+
+export function settingsFrom(client, applier) {
   const entriesOf = async (service) => {
     if (typeof service !== 'string' || !SERVICE.test(service)) throw new SettingsError(404, 'NOT_FOUND', 'no such service');
     let held;
@@ -53,7 +79,12 @@ export function settingsFrom(client) {
 
   return {
     services: () => guard(async () => ({ services: (await client.list(VARS)).refs.map((r) => r.ref.slice(VARS.length)).filter((s) => SERVICE.test(s)).sort() })),
-    variables: (service) => guard(async () => ({ service, variables: (await Promise.all((await entriesOf(service)).map(([name, ref]) => describe(name, ref)))).sort((a, b) => a.name.localeCompare(b.name)) })),
+    apply: ({ service, by }) => guard(async () => {
+      await entriesOf(service);
+      if (!applier) throw new SettingsError(404, 'APPLY_OFF', 'applying is not turned on');
+      return applier.ask(service, by);
+    }),
+    variables: (service) => guard(async () => ({ service, apply: applier?.status(service) ?? { available: false }, variables: (await Promise.all((await entriesOf(service)).map(([name, ref]) => describe(name, ref)))).sort((a, b) => a.name.localeCompare(b.name)) })),
     change: ({ service, name, value, revision, by }) => guard(async () => {
       if (typeof value !== 'string' || value === '' || value.length > MAX_VALUE || /[\r\n\0]/.test(value)) throw new SettingsError(400, 'VALUE_REFUSED', 'the new value must be one line of text');
       if (!Number.isInteger(revision) || revision < 1) throw new SettingsError(400, 'REVISION_REQUIRED', 'say which revision is being replaced');
@@ -74,5 +105,6 @@ export async function settingsFromEnv(env = process.env) {
   const apiKey = env.RESOLVER_API_KEY?.trim();
   if (!url || !apiKey) return null;
   const { ResolverClient } = await import('@appport/resolver-client');
-  return settingsFrom(new ResolverClient({ url, apiKey, live: false, maxStaleSeconds: 0 }));
+  const directory = env.BOUNDRY_INTEL_APPLY_DIR?.trim() || '/apply';
+  return settingsFrom(new ResolverClient({ url, apiKey, live: false, maxStaleSeconds: 0 }), existsSync(`${directory}/requests`) ? applyThrough(directory) : null);
 }

@@ -405,11 +405,12 @@ views.settings = async (service) => {
       h('div', { class: 'tiles' }, services.map((s) => h('a', { class: 'tile', href: `#/settings/${s}` }, h('h3', {}, s)))),
     ];
   }
-  const { variables } = await api('settings', { service });
+  const { variables, apply } = await api('settings', { service });
   return [
     h('h1', {}, service),
     h('p', {}, h('a', { href: '#/settings' }, 'All services')),
-    h('p', { class: 'notice' }, 'Saving changes what Resolver holds. The running service keeps its old value until the change is applied to it, which this page does not do yet.'),
+    h('p', { class: 'notice' }, apply.available ? 'Saving changes what Resolver holds. Press Apply to restart the service with the saved values.' : 'Saving changes what Resolver holds. The running service keeps its old value: applying is not turned on for it.'),
+    apply.available && applyPanel(service, apply),
     table(['Variable', 'Current value', 'Change to'], variables.map((v) => {
       const current = v.kind === 'secret' ? h('span', { class: 'dim' }, 'secret, never shown') : v.value !== undefined ? h('span', { class: 'mono' }, v.value) : h('span', { class: 'dim' }, 'hidden');
       // Only a value that was being shown is replaced on screen; what was hidden stays hidden.
@@ -418,6 +419,29 @@ views.settings = async (service) => {
     }), 'This service has no variables.'),
   ];
 };
+
+const APPLY_STATE = { waiting: 'Waiting', applying: 'Applying', applied: 'Applied', refused: 'Not applied', 'rolled-back': 'Undone', failed: 'Failed' };
+function applyPanel(service, first) {
+  const said = h('span', { role: 'status' });
+  const button = h('button', { type: 'button' }, `Apply to ${service}`);
+  const show = (a) => {
+    said.className = ['refused', 'rolled-back', 'failed'].includes(a.state) ? 'bad-text' : 'dim';
+    said.textContent = a.state ? `${APPLY_STATE[a.state] ?? a.state}: ${a.message}${a.changed?.length ? ` (${a.changed.join(', ')})` : ''}${a.at ? `, ${ago(a.at)}` : ''}` : '';
+    button.disabled = a.state === 'waiting' || a.state === 'applying';
+    // Followed only while this panel is on screen.
+    if (button.disabled) setTimeout(async () => { if (said.isConnected) { try { show((await api('settings', { service })).apply); } catch (error) { said.textContent = error.message; } } }, 3000);
+  };
+  button.addEventListener('click', async () => {
+    if (!confirm(`Restart ${service} with the saved values?`)) return;
+    const res = await fetch('/v1/ops/settings/apply', { method: 'POST', headers: { authorization: `Bearer ${session.token}`, 'boundry-operator': session.name, 'content-type': 'application/json' }, body: JSON.stringify({ service }) });
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401) return signIn('Sign in again.');
+    if (!res.ok) { said.textContent = body.message ?? `The service answered ${res.status}.`; return; }
+    show(body);
+  });
+  setTimeout(() => show(first), 100);
+  return h('p', {}, button, ' ', said);
+}
 
 function editor(service, v, saved) {
   const input = h('input', { type: v.kind === 'secret' ? 'password' : 'text', 'aria-label': `New value for ${v.name}`, autocomplete: 'new-password', required: true });
@@ -436,7 +460,7 @@ function editor(service, v, saved) {
         v.revision = body.revision;
         saved(input.value);
         input.value = '';
-        said.textContent = 'Saved. Not applied to the running service yet.';
+        said.textContent = 'Saved. Not applied yet.';
       } catch (error) {
         said.textContent = `Could not save: ${error.message}`;
       }
